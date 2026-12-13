@@ -1,15 +1,16 @@
 diff --git a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+index 5728e4f..212bec3 100644
 --- a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
 +++ b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
-@@ -203,6 +203,7 @@
+@@ -211,6 +211,7 @@
  #include "chrome/browser/profile_resetter/triggered_profile_resetter_factory.h"
  #include "chrome/browser/profiles/batch_upload/batch_upload_service_factory.h"
  #include "chrome/browser/profiles/renderer_updater_factory.h"
 +#include "roamux/browser/tab_visit/settled_visit_journal_factory.h"
  #include "roamux/browser/tabs/tab_uid_service_factory.h"
  #include "chrome/browser/push_messaging/push_messaging_service_factory.h"
- #include "chrome/browser/reading_list/reading_list_model_factory.h"
-@@ -651,6 +652,8 @@
+ #include "chrome/browser/reader_mode/reader_mode_service_factory.h"
+@@ -691,6 +692,8 @@ void ChromeBrowserMainExtraPartsProfiles::
      EnsureBrowserContextKeyedServiceFactoriesBuilt() {
    // Roamux (roam-10): durable tab uid registry.
    roamux::tabs::TabUidServiceFactory::GetInstance();
@@ -19,9 +20,10 @@ diff --git a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
    // Redirect to those lists for factories that are part of those modules.
    // Module specific registration functions:
 diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
+index 9085275..a208b0b 100644
 --- a/chrome/browser/ui/tabs/BUILD.gn
 +++ b/chrome/browser/ui/tabs/BUILD.gn
-@@ -627,6 +627,15 @@
+@@ -875,6 +875,15 @@ if (!is_android) {
        "//roamux/browser/tabs/tab_uid_tab_helper.h",
      ]
      deps += [ "//roamux/browser/tabs" ]
@@ -38,10 +40,11 @@ diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
  
    # This is a separate component to avoid possible circular deps.
 diff --git a/tools/metrics/histograms/metadata/sql/histograms.xml b/tools/metrics/histograms/metadata/sql/histograms.xml
+index 618e7c2..e405f76 100644
 --- a/tools/metrics/histograms/metadata/sql/histograms.xml
 +++ b/tools/metrics/histograms/metadata/sql/histograms.xml
-@@ -84,6 +84,8 @@
-   <variant name="ReplayCapabilities" summary="ReplayCapabilities"/>
+@@ -90,6 +90,8 @@ chromium-metrics-reviews@google.com.
+   <variant name="ReplayTasks" summary="ReplayTasks"/>
    <variant name="ReportingAndNEL" summary="ReportingAndNEL"/>
    <variant name="RoamuxEdgeImporter" summary="RoamuxEdgeImporter"/>
 +  <variant name="RoamuxSettledVisitJournal"

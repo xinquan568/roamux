@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/ui/webui/help/version_updater_mac.mm b/chrome/browser/ui/webui/help/version_updater_mac.mm
-index d619a644ce..0ff56fc28a 100644
+index 5764895..b7f345e 100644
 --- a/chrome/browser/ui/webui/help/version_updater_mac.mm
 +++ b/chrome/browser/ui/webui/help/version_updater_mac.mm
-@@ -34,6 +34,18 @@
+@@ -33,6 +33,18 @@
  #include "ui/base/l10n/l10n_util.h"
  #include "ui/base/l10n/l10n_util_mac.h"
  
@@ -21,7 +21,7 @@ index d619a644ce..0ff56fc28a 100644
  namespace {
  
  int GetDownloadProgress(int64_t downloaded_bytes, int64_t total_bytes) {
-@@ -133,6 +145,20 @@ class VersionUpdaterMac : public VersionUpdater {
+@@ -132,6 +144,20 @@ class VersionUpdaterMac : public VersionUpdater {
  }  // namespace
  
  std::unique_ptr<VersionUpdater> VersionUpdater::Create(
@@ -44,10 +44,10 @@ index d619a644ce..0ff56fc28a 100644
    return base::WrapUnique(new VersionUpdaterMac());
  }
 diff --git a/chrome/browser/ui/webui/settings/about_handler.cc b/chrome/browser/ui/webui/settings/about_handler.cc
-index 58dc7343e9..35a7d58a7c 100644
+index 2f0eca6..8cfff2d 100644
 --- a/chrome/browser/ui/webui/settings/about_handler.cc
 +++ b/chrome/browser/ui/webui/settings/about_handler.cc
-@@ -51,6 +51,14 @@
+@@ -50,6 +50,14 @@
  #include "ui/base/l10n/l10n_util.h"
  #include "v8/include/v8-version-string.h"
  
@@ -62,7 +62,7 @@ index 58dc7343e9..35a7d58a7c 100644
  #if BUILDFLAG(IS_CHROMEOS)
  #include <optional>
  
-@@ -315,6 +323,24 @@ void AboutHandler::RegisterMessages() {
+@@ -314,6 +322,24 @@ void AboutHandler::RegisterMessages() {
    web_ui()->RegisterMessageCallback(
        "openHelpPage", base::BindRepeating(&AboutHandler::HandleOpenHelpPage,
                                            base::Unretained(this)));
@@ -87,7 +87,7 @@ index 58dc7343e9..35a7d58a7c 100644
  #if BUILDFLAG(IS_CHROMEOS)
    web_ui()->RegisterMessageCallback(
        "openDiagnostics",
-@@ -528,6 +554,35 @@ void AboutHandler::HandleOpenHelpPage(const base::ListValue& args) {
+@@ -527,6 +553,35 @@ void AboutHandler::HandleOpenHelpPage(const base::ListValue& args) {
    chrome::ShowHelp(browser, chrome::HelpSource::kWebUI);
  }
  
@@ -122,21 +122,21 @@ index 58dc7343e9..35a7d58a7c 100644
 +
  #if BUILDFLAG(IS_CHROMEOS)
  void AboutHandler::HandleOpenDiagnostics(const base::ListValue& args) {
-   DCHECK(args.empty());
+   CHECK(args.empty(), base::NotFatalUntil::M162);
 diff --git a/chrome/browser/ui/webui/settings/about_handler.h b/chrome/browser/ui/webui/settings/about_handler.h
-index f3bcddd212..b9219b29c0 100644
+index d9b2085..f7964b8 100644
 --- a/chrome/browser/ui/webui/settings/about_handler.h
 +++ b/chrome/browser/ui/webui/settings/about_handler.h
-@@ -17,6 +17,8 @@
+@@ -16,6 +16,8 @@
+ #include "chrome/browser/ui/webui/settings/settings_page_ui_handler.h"
  #include "chrome/browser/upgrade_detector/upgrade_observer.h"
  #include "components/policy/core/common/policy_service.h"
- #include "content/public/browser/web_ui_message_handler.h"
 +// Roamux (roam-160): gates the native-row update command handlers.
 +#include "roamux/app/app_buildflags.h"
  
  #if BUILDFLAG(IS_CHROMEOS)
  #include "base/callback_list.h"
-@@ -81,6 +83,14 @@ class AboutHandler : public settings::SettingsPageUIHandler,
+@@ -80,6 +82,14 @@ class AboutHandler : public settings::SettingsPageUIHandler,
    // Opens the help page. |args| must be empty.
    void HandleOpenHelpPage(const base::ListValue& args);
  

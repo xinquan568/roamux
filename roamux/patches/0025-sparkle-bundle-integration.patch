@@ -1,14 +1,16 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index e7bfa73..2881f9a 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -47,6 +47,7 @@
+@@ -48,6 +48,7 @@ if (is_android) {
    import("//build/config/apple/symbols.gni")
    import("//build/config/mac/mac_sdk.gni")
    import("//build/config/mac/rules.gni")
-+import("//roamux/build/buildflags.gni")
++  import("//roamux/build/buildflags.gni")
    import("//build/util/branding.gni")
    import("//chrome/browser/buildflags.gni")
    import("//chrome/updater/branding.gni")
-@@ -490,8 +491,13 @@
+@@ -518,8 +519,13 @@ if (is_win) {
      }
    }
  
@@ -23,18 +25,20 @@
      args = [
        "--breakpad=0",
        "--scm=1",
-@@ -527,6 +533,8 @@
-     configs += [ "//build/config/compiler:wexit_time_destructors" ]
+@@ -570,6 +576,8 @@ if (is_win) {
+     deps += [ ":chrome_framework+link_nested" ]
  
-     deps = [
+     bundle_deps = [
 +      # Roamux (roam-32): copy Sparkle.framework into Contents/Frameworks.
 +      "//roamux/app",
        ":chrome_app_strings_bundle_data",
        ":chrome_resources",
        ":chrome_versioned_bundle_data",
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 5386c52..ad0f92f 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,7 @@ import("//build/config/chrome_build.gni")
  import("//build/config/chromebox_for_meetings/buildflags.gni")
  import("//build/config/compiler/pgo/pgo.gni")
  import("//build/config/features.gni")
@@ -42,16 +46,16 @@
  import("//build/config/python.gni")
  import("//build/config/ui.gni")
  import("//chrome/browser/buildflags.gni")
-@@ -649,6 +650,7 @@
-   ]
+@@ -1043,6 +1044,7 @@ source_set("core") {
+   }
  
    deps = [
 +    "//roamux/app:app_buildflags",
-     "//roamux/common",
      ":active_use_util",
-     ":browser_features",
-@@ -1657,6 +1659,13 @@
-     "//chrome/browser/ui/webauthn:impl",
+     ":after_startup_task_utils",
+     ":bad_message",
+@@ -1453,6 +1455,13 @@ source_set("core") {
+     "//ui/webui/tracked_element",
    ]
  
 +  # Roamux (roam-32): app_controller_mac.mm calls the Sparkle updater on
@@ -64,22 +68,23 @@
    if (enable_webui_ntp) {
      deps += [
        "//chrome/browser/new_tab_page",
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 0513dec..4b8c0a0 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
-@@ -3,6 +3,11 @@
- // found in the LICENSE file.
+@@ -4,6 +4,11 @@
  
  #import "chrome/browser/app_controller_mac.h"
-+
+ 
 +#include "roamux/app/app_buildflags.h"
 +#if BUILDFLAG(ROAMUX_ENABLE_SPARKLE)
 +#include "roamux/app/roamux_sparkle_updater.h"
 +#endif
- 
++
  #include <AppKit/AppKit.h>
  #include <dispatch/dispatch.h>
-@@ -1252,7 +1257,12 @@
- 
+ #include <stddef.h>
+@@ -1293,6 +1298,11 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
  // This is called after profiles have been loaded and preferences registered.
  // It is safe to access the default profile here.
  - (void)applicationDidFinishLaunching:(NSNotification*)notify {

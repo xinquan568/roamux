@@ -10,8 +10,9 @@ namespace roamux::tabs {
 
 namespace {
 
-// Keep in sync with chrome/app/chrome_command_ids.h (patch 0010).
-constexpr int kIdcReloadInitialUrl = 34059;
+// Keep in sync with chrome/app/chrome_command_ids.h (patch 0010; 34059 was
+// claimed upstream by IDC_VERTICAL_TABS_SEND_FEEDBACK in M159).
+constexpr int kIdcReloadInitialUrl = 34068;
 // Keep in sync with chrome/app/chrome_command_ids.h (roam-25 patch 0017).
 constexpr int kIdcTabVisitBack = 33010;
 constexpr int kIdcTabVisitForward = 33011;

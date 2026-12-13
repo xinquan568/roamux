@@ -1,67 +1,8 @@
---- a/chrome/browser/ui/browser_window/public/browser_window_features.h
-+++ b/chrome/browser/ui/browser_window/public/browser_window_features.h
-@@ -25,6 +25,11 @@
- namespace tabs {
- class GlicActorNudgeController;
- }  // namespace tabs
-+
-+// Roamux (roam-25): the per-window E4 traversal gesture (settle) watcher.
-+namespace roamux::tab_visit {
-+class TabVisitGestureWatcher;
-+}  // namespace roamux::tab_visit
- 
- class ActorUiWindowController;
- class ContextHighlightWindowFeature;
-@@ -558,6 +563,11 @@
- 
-   std::unique_ptr<FullscreenControlHost> fullscreen_control_host_;
- 
-+  // Roamux (roam-25): per-window E4 traversal gesture settle watcher (created
-+  // only when kTabVisitNav is enabled).
-+  std::unique_ptr<roamux::tab_visit::TabVisitGestureWatcher>
-+      tab_visit_gesture_watcher_;
-+
-   std::unique_ptr<InitialWebUIManager> initial_web_ui_manager_;
- 
-   std::unique_ptr<InitialWebUIWindowMetricsManager>
---- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
-+++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
-@@ -79,6 +79,7 @@
- #include "chrome/browser/ui/sync/browser_synced_window_delegate.h"
- #include "chrome/browser/ui/tab_search_feature.h"
- #include "chrome/browser/ui/tabs/features.h"
-+#include "roamux/browser/tab_visit/tab_visit_gesture_watcher.h"
- #include "roamux/common/roamux_features.h"
- #include "chrome/browser/ui/tabs/glic_actor_nudge_controller.h"
- #include "chrome/browser/ui/tabs/projects/projects_panel_state_controller.h"
-@@ -605,6 +606,14 @@
-     // ready.
-     fullscreen_control_host_ = std::make_unique<FullscreenControlHost>(
-         browser_view, exclusive_access_manager_.get());
-+  }
-+
-+  // Roamux (roam-25): the per-window E4 traversal gesture settle watcher
-+  // (modifier-release-primary; the debounce fallback lives in the per-profile
-+  // coordinator). Inert unless the feature is enabled.
-+  if (base::FeatureList::IsEnabled(roamux::features::kTabVisitNav)) {
-+    tab_visit_gesture_watcher_ =
-+        std::make_unique<roamux::tab_visit::TabVisitGestureWatcher>(browser_);
-   }
- 
-   // Features that are only enabled for normal browser windows (e.g. a window
-@@ -1124,6 +1133,9 @@
-   // Destroy fullscreen control host before exclusive access manager.
-   fullscreen_control_host_.reset();
- 
-+  // Roamux (roam-25): tear down the traversal gesture watcher with the window.
-+  tab_visit_gesture_watcher_.reset();
-+
-   pinned_toolbar_actions_ = nullptr;
- 
-   // TODO(crbug.com/423956131): Update reset order once FindBarController is
+diff --git a/chrome/browser/ui/browser_window/internal/BUILD.gn b/chrome/browser/ui/browser_window/internal/BUILD.gn
+index 4801306..0cbaa52 100644
 --- a/chrome/browser/ui/browser_window/internal/BUILD.gn
 +++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
-@@ -48,6 +48,12 @@
+@@ -61,6 +61,12 @@ source_set("internal") {
      ]
    } else {
      sources += [
@@ -74,7 +15,7 @@
        "browser_window_features.cc",
        "browser_window_interface_iterator_non_android.cc",
        "create_browser_window_non_android.cc",
-@@ -130,6 +136,8 @@
+@@ -175,6 +181,8 @@ source_set("internal") {
        "//components/profile_metrics",
        "//components/saved_tab_groups/public",
        "//components/search",
@@ -83,3 +24,68 @@
      ]
  
      if (is_win || is_mac) {
+diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+index e17f060..acae98c 100644
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -94,6 +94,8 @@
+ #include "chrome/browser/ui/signin/signin_view_controller.h"
+ #include "chrome/browser/ui/sync/browser_synced_window_delegate.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
++#include "roamux/browser/tab_visit/tab_visit_gesture_watcher.h"
++#include "roamux/common/roamux_features.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/most_recent_shared_tab_update_store.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
+@@ -992,6 +994,14 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
+             *browser_, *browser_, zoom_bubble_manager_.get());
+   }
+ 
++  // Roamux (roam-25): the per-window E4 traversal gesture settle watcher
++  // (modifier-release-primary; the debounce fallback lives in the per-profile
++  // coordinator). Inert unless the feature is enabled.
++  if (base::FeatureList::IsEnabled(roamux::features::kTabVisitNav)) {
++    tab_visit_gesture_watcher_ =
++        std::make_unique<roamux::tab_visit::TabVisitGestureWatcher>(browser_);
++  }
++
+   // ---------------------------------------------------------------------------
+   // Members owned only when the browser is TYPE_NORMAL (e.g. a window with an
+   // omnibox and a tab strip). By default most new features should be
+@@ -1236,6 +1246,8 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
+   // Must be before exclusive_access_manager_ (destroy fullscreen control host
+   // before exclusive access manager).
+   fullscreen_control_host_.reset();
++  // Roamux (roam-25): tear down the traversal gesture watcher with the window.
++  tab_visit_gesture_watcher_.reset();
+   find_bar_owner_.reset();
+   extension_window_controller_.reset();
+   extension_side_panel_manager_.reset();
+diff --git a/chrome/browser/ui/browser_window/public/browser_window_features.h b/chrome/browser/ui/browser_window/public/browser_window_features.h
+index 2cc7c9a..c600b4c 100644
+--- a/chrome/browser/ui/browser_window/public/browser_window_features.h
++++ b/chrome/browser/ui/browser_window/public/browser_window_features.h
+@@ -31,6 +31,11 @@
+ #include "extensions/buildflags/buildflags.h"
+ #include "ui/base/unowned_user_data/user_data_factory.h"
+ 
++// Roamux (roam-25): the per-window E4 traversal gesture (settle) watcher.
++namespace roamux::tab_visit {
++class TabVisitGestureWatcher;
++}  // namespace roamux::tab_visit
++
+ class ActorBorderViewController;
+ class ActorUiWindowController;
+ class AvatarToolbarIphController;
+@@ -493,6 +498,11 @@ class BrowserWindowFeatures {
+       extension_side_panel_manager_;
+ 
+   std::unique_ptr<FullscreenControlHost> fullscreen_control_host_;
++
++  // Roamux (roam-25): per-window E4 traversal gesture settle watcher (created
++  // only when kTabVisitNav is enabled).
++  std::unique_ptr<roamux::tab_visit::TabVisitGestureWatcher>
++      tab_visit_gesture_watcher_;
+   std::unique_ptr<MemorySaverOptInIPHController>
+       memory_saver_opt_in_iph_controller_;
+   std::unique_ptr<new_tab_footer::NewTabFooterController>
