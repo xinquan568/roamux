@@ -1,3 +1,93 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 0296fc8..fc1e877 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1043,6 +1043,7 @@ source_set("core") {
+   }
+ 
+   deps = [
++    "//roamux/common",
+     ":active_use_util",
+     ":after_startup_task_utils",
+     ":bad_message",
+diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+index 84f6a5b..e7b8396 100644
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -224,6 +224,9 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+   s_allowlist = new PrefsUtil::TypedPrefMap();
+ 
+   // Roamux (roam-6; the key literal mirrors roamux/common/roamux_prefs.h).
++  // Roamux (roam-31): the E5 sign-in opt-in toggle.
++  (*s_allowlist)["roamux.signin.optional_entry_point_enabled"] =
++      settings_api::PrefType::kBoolean;
+   (*s_allowlist)["roamux.tabs.strip_position"] =
+       settings_api::PrefType::kNumber;
+ 
+diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+index 5bb1d78..738a374 100644
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+@@ -191,6 +191,14 @@ export function getHtml(this: SettingsAppearancePageElement) {
+       </div>
+     ` : ''}
+ 
++    ${this.roamuxSigninOptInEnabled_ ? html`
++      <settings-toggle-button id="roamuxSigninOptIn"
++          pref-key="roamux.signin.optional_entry_point_enabled"
++          label="Optional Google sign-in entry point (Roamux)"
++          sub-label="Off by default. Re-exposes the Chromium sign-in/sync surfaces after you relaunch. Functional sign-in additionally requires a build with Google API keys and Google authorization; otherwise the surfaces explain why sign-in is unavailable.">
++      </settings-toggle-button>
++    ` : ''}
++
+     <!-- Roamux (roam-183): the roamux placement is the sole tab-position
+          control when its flag is on, so the upstream Vertical/Horizontal
+          row and its sub-toggles are suppressed. -->
+diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
+index 30af2c1..137fd82 100644
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
+@@ -179,6 +179,8 @@ export class SettingsAppearancePageElement extends
+       // </if>
+       tabStripOptions_: {type: Array},
+       roamuxTabStripPositionEnabled_: {type: Boolean},
++      // Roamux (roam-31): the E5 sign-in opt-in toggle rides the same page.
++      roamuxSigninOptInEnabled_: {type: Boolean},
+       roamuxTabStripPositionOptions_: {type: Array},
+       roamuxShortcutsEnabled_: {type: Boolean},
+       roamuxShortcuts_: {type: Array},
+@@ -285,6 +287,8 @@ export class SettingsAppearancePageElement extends
+ 
+   protected accessor roamuxTabStripPositionEnabled_: boolean =
+       loadTimeData.getBoolean('roamuxTabStripPositionEnabled');
++  protected accessor roamuxSigninOptInEnabled_: boolean =
++      loadTimeData.getBoolean('roamuxSigninOptInEnabled');
+   protected accessor roamuxTabStripPositionOptions_: DropdownMenuOptionList = [
+     {value: 0, name: 'Top'},
+     {value: 1, name: 'Bottom'},
+diff --git a/chrome/browser/signin/BUILD.gn b/chrome/browser/signin/BUILD.gn
+index 2a6b3d2..793a6b4 100644
+--- a/chrome/browser/signin/BUILD.gn
++++ b/chrome/browser/signin/BUILD.gn
+@@ -212,6 +212,7 @@ source_set("impl") {
+   public_deps = [ ":signin" ]
+   deps = [
+     "//roamux/browser/signin",
++    "//components/constrained_window",
+     "//base:i18n",
+     "//chrome/browser:browser_process_platform_part",
+     "//chrome/browser:global_features",
+@@ -346,6 +347,8 @@ source_set("impl") {
+       "signin_promo.cc",
+       "signin_promo_util.cc",
+       "signin_ui_util.cc",
++      "//roamux/browser/ui/signin/signin_inert_dialog.cc",
++      "//roamux/browser/ui/signin/signin_inert_dialog.h",
+     ]
+     deps += [
+       ":signin_promo",
+diff --git a/chrome/browser/signin/signin_ui_util.cc b/chrome/browser/signin/signin_ui_util.cc
+index 4327149..a24c7d7 100644
 --- a/chrome/browser/signin/signin_ui_util.cc
 +++ b/chrome/browser/signin/signin_ui_util.cc
 @@ -4,6 +4,8 @@
@@ -9,7 +99,7 @@
  #include "base/auto_reset.h"
  #include "base/functional/bind.h"
  #include "base/functional/callback.h"
-@@ -179,6 +181,11 @@
+@@ -209,6 +211,11 @@ void ShowSigninErrorLearnMorePage(Profile* profile) {
  void ShowReauthForPrimaryAccountWithAuthError(
      Profile* profile,
      signin_metrics::AccessPoint access_point) {
@@ -21,7 +111,7 @@
    signin::IdentityManager* identity_manager =
        IdentityManagerFactory::GetForProfile(profile);
    CoreAccountInfo primary_account_info =
-@@ -193,6 +200,11 @@
+@@ -223,6 +230,11 @@ void ShowReauthForPrimaryAccountWithAuthError(
  void ShowReauthForAccount(Profile* profile,
                            const std::string& email,
                            signin_metrics::AccessPoint access_point) {
@@ -31,33 +121,9 @@
 +    return;
 +  }
  #if BUILDFLAG(IS_CHROMEOS)
-   ash::AccountManagerFactory::Get()
-       ->GetAccountManagerFacade(profile->GetPath().value())
-@@ -212,6 +224,11 @@
- void ShowExtensionSigninPrompt(Profile* profile,
-                                bool enable_sync,
-                                const std::string& email_hint) {
-+  // Roamux (roam-31): keyless / keyed-but-unauthorized builds intercept
-+  // sign-in initiation with an explanation (never a silent dead button).
-+  if (roamux::signin_ui::MaybeInterceptInertSignin(profile)) {
-+    return;
-+  }
- #if BUILDFLAG(IS_CHROMEOS)
-   NOTREACHED();
- #elif BUILDFLAG(ENABLE_DICE_SUPPORT)
-@@ -249,6 +266,11 @@
- 
- void ShowSigninPromptFromPromo(Profile* profile,
-                                signin_metrics::AccessPoint access_point) {
-+  // Roamux (roam-31): keyless / keyed-but-unauthorized builds intercept
-+  // sign-in initiation with an explanation (never a silent dead button).
-+  if (roamux::signin_ui::MaybeInterceptInertSignin(profile)) {
-+    return;
-+  }
- #if BUILDFLAG(IS_CHROMEOS)
-   NOTREACHED();
- #elif BUILDFLAG(ENABLE_DICE_SUPPORT)
-@@ -271,6 +293,11 @@
+   ash::AccountManagerDialogCoordinatorFactory::GetForProfile(profile)
+       ->ShowReauthAccountDialog(
+@@ -241,6 +253,11 @@ void ShowReauthForAccount(Profile* profile,
  void SignInFromSingleAccountPromo(Profile* profile,
                                    const CoreAccountInfo& account,
                                    signin_metrics::AccessPoint access_point) {
@@ -67,9 +133,9 @@
 +    return;
 +  }
  #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-   DCHECK(!profile->IsOffTheRecord());
+   CHECK(!profile->IsOffTheRecord(), base::NotFatalUntil::M162);
  
-@@ -331,6 +358,11 @@
+@@ -300,6 +317,11 @@ void EnableHistorySyncFromSingleAccountPromo(
      Profile* profile,
      const CoreAccountInfo& account,
      signin_metrics::AccessPoint access_point) {
@@ -78,122 +144,38 @@
 +  if (roamux::signin_ui::MaybeInterceptInertSignin(profile)) {
 +    return;
 +  }
-   EnableSyncFromMultiAccountPromo(profile, account, access_point,
-                                   /*is_default_promo_account=*/true);
+   EnableHistorySyncFromMultiAccountPromo(profile, account, access_point,
+                                          /*is_default_promo_account=*/true);
  }
-@@ -339,6 +371,11 @@
-                                      const CoreAccountInfo& account,
-                                      signin_metrics::AccessPoint access_point,
-                                      bool is_default_promo_account) {
+@@ -309,6 +331,11 @@ void EnableHistorySyncFromMultiAccountPromo(
+     const CoreAccountInfo& account,
+     signin_metrics::AccessPoint access_point,
+     bool is_default_promo_account) {
 +  // Roamux (roam-31): keyless / keyed-but-unauthorized builds intercept
 +  // sign-in initiation with an explanation (never a silent dead button).
 +  if (roamux::signin_ui::MaybeInterceptInertSignin(profile)) {
 +    return;
 +  }
  #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-   DCHECK(!profile->IsOffTheRecord());
+   CHECK(!profile->IsOffTheRecord(), base::NotFatalUntil::M162);
  
-@@ -646,6 +683,10 @@
+@@ -536,6 +563,11 @@ void RecordProfileMenuClick(const Profile& profile) {
  void SignInAndEnableHistorySync(BrowserWindowInterface* browser,
                                  Profile* profile,
                                  signin_metrics::AccessPoint access_point) {
-+  // Roamux (roam-31): see MaybeInterceptInertSignin above.
++  // Roamux (roam-31): keyless / keyed-but-unauthorized builds intercept
++  // sign-in initiation with an explanation (never a silent dead button).
 +  if (roamux::signin_ui::MaybeInterceptInertSignin(profile)) {
 +    return;
 +  }
  #if !BUILDFLAG(IS_CHROMEOS)
    syncer::SyncService* sync_service =
        SyncServiceFactory::GetForProfile(profile);
---- a/chrome/browser/signin/BUILD.gn
-+++ b/chrome/browser/signin/BUILD.gn
-@@ -203,6 +203,7 @@
-   ]
-   deps = [
-     "//roamux/browser/signin",
-+    "//components/constrained_window",
-     "//chrome/browser:global_features",
-     "//chrome/browser/autofill",
-     "//chrome/browser/bookmarks",
-@@ -318,6 +319,8 @@
-       "signin_promo.cc",
-       "signin_promo_util.cc",
-       "signin_ui_util.cc",
-+      "//roamux/browser/ui/signin/signin_inert_dialog.cc",
-+      "//roamux/browser/ui/signin/signin_inert_dialog.h",
-     ]
-     deps += [
-       ":signin_promo",
---- a/chrome/browser/BUILD.gn
-+++ b/chrome/browser/BUILD.gn
-@@ -649,6 +649,7 @@
-   ]
- 
-   deps = [
-+    "//roamux/common",
-     ":active_use_util",
-     ":browser_features",
-     ":browser_process",
---- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
-+++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-@@ -206,6 +206,9 @@
-   s_allowlist = new PrefsUtil::TypedPrefMap();
- 
-   // Roamux (roam-6; the key literal mirrors roamux/common/roamux_prefs.h).
-+  // Roamux (roam-31): the E5 sign-in opt-in toggle.
-+  (*s_allowlist)["roamux.signin.optional_entry_point_enabled"] =
-+      settings_api::PrefType::kBoolean;
-   (*s_allowlist)["roamux.tabs.strip_position"] =
-       settings_api::PrefType::kNumber;
- 
-diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html b/chrome/browser/resources/settings/appearance_page/appearance_page.html
-index cc1159f..e5491a4 100644
---- a/chrome/browser/resources/settings/appearance_page/appearance_page.html
-+++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html
-@@ -203,6 +203,14 @@
-           </div>
-         </template>
- 
-+        <template is="dom-if" if="[[roamuxSigninOptInEnabled_]]">
-+          <settings-toggle-button id="roamuxSigninOptIn"
-+              pref="{{prefs.roamux.signin.optional_entry_point_enabled}}"
-+              label="Optional Google sign-in entry point (Roamux)"
-+              sub-label="Off by default. Re-exposes the Chromium sign-in/sync surfaces after you relaunch. Functional sign-in additionally requires a build with Google API keys and Google authorization; otherwise the surfaces explain why sign-in is unavailable.">
-+          </settings-toggle-button>
-+        </template>
-+
-         <template is="dom-if" if="[[showVerticalTabsEnabled_]]">
-           <div class="cr-row">
-             <div class="flex cr-padded-text" aria-hidden="true">
-diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
-index 3c82543..bb50bc1 100644
---- a/chrome/browser/resources/settings/appearance_page/appearance_page.ts
-+++ b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
-@@ -246,6 +246,14 @@ export class SettingsAppearancePageElement extends
-         },
-       },
- 
-+      // Roamux (roam-31): the E5 sign-in opt-in toggle rides the same page.
-+      roamuxSigninOptInEnabled_: {
-+        type: Boolean,
-+        value() {
-+          return loadTimeData.getBoolean('roamuxSigninOptInEnabled');
-+        },
-+      },
-+
-       roamuxTabStripPositionOptions_: {
-         type: Array,
-         value() {
-@@ -337,6 +345,7 @@ export class SettingsAppearancePageElement extends
-   declare private isWallpaperPolicyControlled_: boolean;
-   declare private fontSizeOptions_: DropdownMenuOptionList;
-   declare private roamuxTabStripPositionEnabled_: boolean;
-+  declare private roamuxSigninOptInEnabled_: boolean;
-   declare private roamuxTabStripPositionOptions_: DropdownMenuOptionList;
-   declare private colorSchemeModeOptions_:
-       Array<{value: ColorSchemeMode, name: string}>;
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+index 5974693..57a6c84 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -589,6 +589,11 @@
+@@ -665,6 +665,11 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
    html_source->AddBoolean("roamuxTabStripPositionEnabled",
                            base::FeatureList::IsEnabled(
                                roamux::features::kTabStripPosition));
@@ -202,6 +184,6 @@ index 3c82543..bb50bc1 100644
 +  html_source->AddBoolean("roamuxSigninOptInEnabled",
 +                          base::FeatureList::IsEnabled(
 +                              roamux::features::kBraveStyleProfiles));
-   html_source->AddBoolean("showVerticalTabsExpandOnHoverEnabled",
-                           tabs::IsVerticalTabsExpandOnHoverFeatureEnabled());
-   html_source->AddBoolean(
+   html_source->AddBoolean("showGlassEffectEnabled",
+                           features::IsGlassFrameEnabled());
+   html_source->AddBoolean("showOrganizerPanelEnabled",

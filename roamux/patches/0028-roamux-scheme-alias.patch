@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index ad0f92f..35b00bc 100644
+index 0f75606..daaf3df 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
 @@ -1045,6 +1045,7 @@ source_set("core") {
@@ -7,9 +7,9 @@ index ad0f92f..35b00bc 100644
    deps = [
      "//roamux/app:app_buildflags",
 +    "//roamux/browser/scheme",
+     "//roamux/common",
      ":active_use_util",
      ":after_startup_task_utils",
-     ":bad_message",
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 index 2437a87..c74be58 100644
 --- a/chrome/browser/chrome_content_browser_client.cc

@@ -40,10 +40,10 @@
 # --force-ui-direction=rtl — all RED before this patch) and
 # roamux_settings_private_prefs_unittest.cc (allowlist row + default).
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-index f2479b7701..b6bd7f9a51 100644
+index 91ad2b7..dfd55b9 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-@@ -216,6 +216,10 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+@@ -234,6 +234,10 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
        settings_api::PrefType::kNumber;
    (*s_allowlist)["roamux.profiles.external_open_profile"] =
        settings_api::PrefType::kString;
@@ -54,75 +54,64 @@ index f2479b7701..b6bd7f9a51 100644
  
    // Miscellaneous
    (*s_allowlist)[::embedder_support::kAlternateErrorPagesEnabled] =
-diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html b/chrome/browser/resources/settings/appearance_page/appearance_page.html
-index e5491a4a7b..b122443980 100644
---- a/chrome/browser/resources/settings/appearance_page/appearance_page.html
-+++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html
-@@ -203,6 +203,24 @@
-           </div>
-         </template>
+diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+index 738a374..6f9978f 100644
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+@@ -191,6 +191,22 @@ export function getHtml(this: SettingsAppearancePageElement) {
+       </div>
+     ` : ''}
  
-+        <!-- Roamux (roam-277): where Cmd+T / "+" / File > New Tab insert the
-+             new tab. Gated on kNewTabPosition alone; the option copy is
-+             orientation- and RTL-aware (roamuxNewTabPositionOptions_). -->
-+        <template is="dom-if" if="[[roamuxNewTabPositionEnabled_]]">
-+          <div class="cr-row">
-+            <div class="flex cr-padded-text" aria-hidden="true">
-+              New tab position
-+            </div>
-+            <settings-dropdown-menu id="roamuxNewTabPosition"
-+                label="New tab position"
-+                pref="{{prefs.roamux.tabs.new_tab_position}}"
-+                menu-options="[[roamuxNewTabPositionOptions_(
-+                    prefs.roamux.tabs.strip_position.value,
-+                    prefs.vertical_tabs.enabled.value)]]">
-+            </settings-dropdown-menu>
-+          </div>
-+        </template>
++    <!-- Roamux (roam-277): where Cmd+T / "+" / File > New Tab insert the
++         new tab. Gated on kNewTabPosition alone; the option copy is
++         orientation- and RTL-aware (roamuxNewTabPositionOptions_). -->
++    ${this.roamuxNewTabPositionEnabled_ ? html`
++      <div class="cr-row">
++        <div class="flex cr-padded-text" aria-hidden="true">
++          New tab position
++        </div>
++        <settings-dropdown-menu id="roamuxNewTabPosition"
++            label="New tab position"
++            pref-key="roamux.tabs.new_tab_position"
++            .menuOptions="${this.roamuxNewTabPositionOptions_()}">
++        </settings-dropdown-menu>
++      </div>
++    ` : ''}
 +
-         <template is="dom-if" if="[[roamuxSigninOptInEnabled_]]">
-           <settings-toggle-button id="roamuxSigninOptIn"
-               pref="{{prefs.roamux.signin.optional_entry_point_enabled}}"
+     ${this.roamuxSigninOptInEnabled_ ? html`
+       <settings-toggle-button id="roamuxSigninOptIn"
+           pref-key="roamux.signin.optional_entry_point_enabled"
 diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
-index bb50bc16b1..4563409297 100644
+index 137fd82..e06027e 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
-@@ -266,6 +266,14 @@ export class SettingsAppearancePageElement extends
-         },
-       },
- 
+@@ -181,6 +181,8 @@ export class SettingsAppearancePageElement extends
+       roamuxTabStripPositionEnabled_: {type: Boolean},
+       // Roamux (roam-31): the E5 sign-in opt-in toggle rides the same page.
+       roamuxSigninOptInEnabled_: {type: Boolean},
 +      // Roamux (roam-277): gates the "New tab position" row (own feature).
-+      roamuxNewTabPositionEnabled_: {
-+        type: Boolean,
-+        value() {
-+          return loadTimeData.getBoolean('roamuxNewTabPositionEnabled');
-+        },
-+      },
-+
-       showVerticalTabsExpandOnHoverEnabled_: {
-         type: Boolean,
-         value() {
-@@ -347,6 +355,7 @@ export class SettingsAppearancePageElement extends
-   declare private roamuxTabStripPositionEnabled_: boolean;
-   declare private roamuxSigninOptInEnabled_: boolean;
-   declare private roamuxTabStripPositionOptions_: DropdownMenuOptionList;
-+  declare private roamuxNewTabPositionEnabled_: boolean;
-   declare private colorSchemeModeOptions_:
-       Array<{value: ColorSchemeMode, name: string}>;
-   declare private selectedColorSchemeMode_: ColorSchemeMode|undefined;
-@@ -714,6 +723,30 @@ export class SettingsAppearancePageElement extends
++      roamuxNewTabPositionEnabled_: {type: Boolean},
+       roamuxTabStripPositionOptions_: {type: Array},
+       roamuxShortcutsEnabled_: {type: Boolean},
+       roamuxShortcuts_: {type: Array},
+@@ -289,6 +291,8 @@ export class SettingsAppearancePageElement extends
+       loadTimeData.getBoolean('roamuxTabStripPositionEnabled');
+   protected accessor roamuxSigninOptInEnabled_: boolean =
+       loadTimeData.getBoolean('roamuxSigninOptInEnabled');
++  protected accessor roamuxNewTabPositionEnabled_: boolean =
++      loadTimeData.getBoolean('roamuxNewTabPositionEnabled');
+   protected accessor roamuxTabStripPositionOptions_: DropdownMenuOptionList = [
+     {value: 0, name: 'Top'},
+     {value: 1, name: 'Bottom'},
+@@ -817,6 +821,26 @@ export class SettingsAppearancePageElement extends
      return placement === 2 || placement === 3;
    }
  
 +  // Roamux (roam-277): presentation-aware copy for the new-tab position
-+  // dropdown. `vertical` mirrors roamux::IsVerticalTabStripEffectivelyEnabled:
-+  // the roamux placement when its flag is on (Left=2 / Right=3), upstream
-+  // vertical_tabs.enabled otherwise; both are pref bindings, so the labels
-+  // follow a live change on this page. RTL flips right/left (upstream's
-+  // IDS_TAB_CXMENU_NEWTABTORIGHT / NEWTABTOLEFT pattern).
-+  private roamuxNewTabPositionOptions_(
-+      placement: number,
-+      upstreamVerticalTabs: boolean): DropdownMenuOptionList {
++  // dropdown. `vertical` mirrors roamux::IsVerticalTabStripEffectivelyEnabled.
++  protected roamuxNewTabPositionOptions_(): DropdownMenuOptionList {
++    const placement = this.roamuxTabStripPositionPref_?.value;
++    const upstreamVerticalTabs = !!this.verticalTabsEnabledPref_?.value;
 +    const vertical = loadTimeData.getBoolean('roamuxTabStripPositionEnabled') ?
 +        (placement === 2 || placement === 3) :
 +        upstreamVerticalTabs;
@@ -138,14 +127,14 @@ index bb50bc16b1..4563409297 100644
 +    ];
 +  }
 +
- 
-   private onManagedDialogClosed_() {
+   protected onManagedDialogClose_() {
      this.showManagedThemeDialog_ = false;
+   }
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index f1a9b5b416..6344f91185 100644
+index c4ae485..06752d8 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -589,6 +589,11 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
+@@ -665,6 +665,11 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
    html_source->AddBoolean("roamuxTabStripPositionEnabled",
                            base::FeatureList::IsEnabled(
                                roamux::features::kTabStripPosition));

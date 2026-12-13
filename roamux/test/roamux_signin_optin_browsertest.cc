@@ -171,13 +171,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest, FunnelEntriesAreIntercepted) {
   const int tabs_before = browser()->tab_strip_model()->count();
 
   roamux::signin::ResetInertSigninTestState();
-  signin_ui_util::EnableSyncFromSingleAccountPromo(
+  signin_ui_util::EnableHistorySyncFromSingleAccountPromo(
       profile, CoreAccountInfo(),
       signin_metrics::AccessPoint::kAvatarBubbleSignIn);
   EXPECT_TRUE(roamux::signin::WasInertExplanationShownForTesting());
 
   roamux::signin::ResetInertSigninTestState();
-  signin_ui_util::EnableSyncFromMultiAccountPromo(
+  signin_ui_util::EnableHistorySyncFromMultiAccountPromo(
       profile, CoreAccountInfo(), signin_metrics::AccessPoint::kSettings,
       /*is_default_promo_account=*/false);
   EXPECT_TRUE(roamux::signin::WasInertExplanationShownForTesting());
@@ -187,7 +187,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest, FunnelEntriesAreIntercepted) {
       profile, CoreAccountInfo(), signin_metrics::AccessPoint::kBookmarkBubble);
   EXPECT_TRUE(roamux::signin::WasInertExplanationShownForTesting());
 
-  // The remaining patched entries (all eight are gated).
+  // The remaining patched entries (all six surviving M159 entries are gated;
+  // ShowExtensionSigninPrompt and ShowSigninPromptFromPromo were removed
+  // upstream in M159).
   roamux::signin::ResetInertSigninTestState();
   signin_ui_util::ShowReauthForAccount(profile, "user@example.com",
                                        signin_metrics::AccessPoint::kSettings);
@@ -196,16 +198,6 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest, FunnelEntriesAreIntercepted) {
   roamux::signin::ResetInertSigninTestState();
   signin_ui_util::ShowReauthForPrimaryAccountWithAuthError(
       profile, signin_metrics::AccessPoint::kSettings);
-  EXPECT_TRUE(roamux::signin::WasInertExplanationShownForTesting());
-
-  roamux::signin::ResetInertSigninTestState();
-  signin_ui_util::ShowExtensionSigninPrompt(profile, /*enable_sync=*/false,
-                                            /*email_hint=*/std::string());
-  EXPECT_TRUE(roamux::signin::WasInertExplanationShownForTesting());
-
-  roamux::signin::ResetInertSigninTestState();
-  signin_ui_util::ShowSigninPromptFromPromo(
-      profile, signin_metrics::AccessPoint::kBookmarkBubble);
   EXPECT_TRUE(roamux::signin::WasInertExplanationShownForTesting());
 
   roamux::signin::ResetInertSigninTestState();
@@ -223,8 +215,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest, ExplanationDialogShows) {
                                        "RoamuxSigninInertDialog");
   roamux::signin::ResetInertSigninTestState();
   roamux::signin::UnsuppressInertExplanationDialogForTesting();
-  signin_ui_util::ShowSigninPromptFromPromo(
-      browser()->profile(), signin_metrics::AccessPoint::kBookmarkBubble);
+  signin_ui_util::SignInFromSingleAccountPromo(
+      browser()->profile(), CoreAccountInfo(),
+      signin_metrics::AccessPoint::kBookmarkBubble);
   views::Widget* dialog = waiter.WaitIfNeededAndGet();
   ASSERT_NE(dialog, nullptr);
   EXPECT_TRUE(roamux::signin::WasInertExplanationShownForTesting());
@@ -243,8 +236,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest,
 
   roamux::signin::ResetInertSigninTestState();
   roamux::signin::UnsuppressInertExplanationDialogForTesting();
-  signin_ui_util::ShowSigninPromptFromPromo(
-      &windowless, signin_metrics::AccessPoint::kBookmarkBubble);
+  signin_ui_util::SignInFromSingleAccountPromo(
+      &windowless, CoreAccountInfo(),
+      signin_metrics::AccessPoint::kBookmarkBubble);
   EXPECT_TRUE(roamux::signin::WasInertSigninInterceptedForTesting());
   EXPECT_FALSE(roamux::signin::WasInertExplanationShownForTesting());
   roamux::signin::SuppressInertExplanationDialogForTesting();

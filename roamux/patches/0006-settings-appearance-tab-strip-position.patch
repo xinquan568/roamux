@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-index e81d7f44bf..94877a0306 100644
+index 17655be..84f6a5b 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-@@ -205,6 +205,10 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+@@ -223,6 +223,10 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
    }
    s_allowlist = new PrefsUtil::TypedPrefMap();
  
@@ -13,126 +13,190 @@ index e81d7f44bf..94877a0306 100644
    // Miscellaneous
    (*s_allowlist)[::embedder_support::kAlternateErrorPagesEnabled] =
        settings_api::PrefType::kBoolean;
-diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html b/chrome/browser/resources/settings/appearance_page/appearance_page.html
-index 89e745d..7d58c2e 100644
---- a/chrome/browser/resources/settings/appearance_page/appearance_page.html
-+++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html
-@@ -169,6 +169,40 @@
-             label="$i18n{showBookmarksBar}">
-         </settings-toggle-button>
+diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+index 8755288..ac26d9a 100644
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+@@ -160,33 +160,69 @@ export function getHtml(this: SettingsAppearancePageElement) {
+ </if>
  
-+        <template is="dom-if" if="[[roamuxTabStripPositionEnabled_]]">
-+          <div class="cr-row">
-+            <div class="flex cr-padded-text" aria-hidden="true">
-+              Tab strip position
-+            </div>
-+            <settings-dropdown-menu id="roamuxTabStripPosition"
-+                label="Tab strip position"
-+                pref="{{prefs.roamux.tabs.strip_position}}"
-+                menu-options="[[roamuxTabStripPositionOptions_]]">
-+            </settings-dropdown-menu>
-+          </div>
-+          <!-- Roamux (roam-184): sub-toggles for the vertical (Left/Right)
-+               placements, re-homing the upstream vertical-tabs sub-settings. -->
-+          <div class="list-frame indented-toggles"
-+               hidden="[[!showRoamuxVerticalSubToggles_(
-+                 prefs.roamux.tabs.strip_position.value)]]">
-+            <template is="dom-if" if="[[showVerticalTabsExpandOnHoverEnabled_]]">
-+              <settings-toggle-button id="roamuxExpandOnHover"
-+                  pref="{{prefs.vertical_tabs.expand_on_hover}}"
-+                  label="$i18n{showVerticalTabsExpandOnHover}">
-+              </settings-toggle-button>
-+            </template>
-+            <template is="dom-if" if="[[showTabSearchEnabled_]]">
-+              <template is="dom-if" if="[[showProjectsPanelEnabled_]]">
-+                <settings-toggle-button id="roamuxShowOrganizer"
-+                    pref="{{prefs.projects_panel.pinned_to_tabstrip}}"
-+                    label="$i18n{showProjectsPanelButton}"
-+                    on-change="onShowProjectsPanelButtonChange_">
-+                </settings-toggle-button>
-+              </template>
-+            </template>
-+          </div>
-+        </template>
+ 
+-    <div class="cr-row">
+-      <div class="flex cr-padded-text" aria-hidden="true">
+-        $i18n{tabStripPosition}
++    ${this.roamuxTabStripPositionEnabled_ ? html`
++      <div class="cr-row">
++        <div class="flex cr-padded-text" aria-hidden="true">
++          Tab strip position
++        </div>
++        <settings-dropdown-menu id="roamuxTabStripPosition"
++            label="Tab strip position"
++            pref-key="roamux.tabs.strip_position"
++            .menuOptions="${this.roamuxTabStripPositionOptions_}">
++        </settings-dropdown-menu>
+       </div>
+-      <settings-dropdown-menu id="tabStripPosition"
+-          label="$i18n{tabStripPosition}" pref-key="vertical_tabs.enabled"
+-          .menuOptions="${this.tabStripOptions_}" @settings-control-change="${
+-              this.onTabStripPositionSettingsControlChange_}">
+-      </settings-dropdown-menu>
+-    </div>
+-    <div class="list-frame indented-toggles"
+-        ?hidden="${!this.verticalTabsEnabledPref_?.value}">
+-      ${this.showVerticalTabsExpandOnHoverSetting_() ? html`
+-        <settings-toggle-button id="showVerticalTabsExpandOnHover"
+-            pref-key="vertical_tabs.expand_on_hover"
+-            label="$i18n{showVerticalTabsExpandOnHover}">
+-        </settings-toggle-button>
+-      ` : ''}
++      <!-- Roamux (roam-184): sub-toggles for the vertical (Left/Right)
++           placements, re-homing the upstream vertical-tabs sub-settings. -->
++      <div class="list-frame indented-toggles"
++          ?hidden="${!this.showRoamuxVerticalSubToggles_()}">
++        ${this.showVerticalTabsExpandOnHoverSetting_() ? html`
++          <settings-toggle-button id="roamuxExpandOnHover"
++              pref-key="vertical_tabs.expand_on_hover"
++              label="$i18n{showVerticalTabsExpandOnHover}">
++          </settings-toggle-button>
++        ` : ''}
++        ${this.showEverythingMenuToggle_() ? html`
++          <settings-toggle-button id="roamuxShowOrganizer"
++              pref-key="everything_menu.pinned_to_tabstrip"
++              label="$i18n{showEverythingMenuButton}"
++              @change="${this.onShowEverythingMenuButtonChange_}">
++          </settings-toggle-button>
++        ` : ''}
++      </div>
++    ` : ''}
+ 
+-      ${this.showEverythingMenuToggle_() ? html`
+-        <settings-toggle-button id="showEverythingMenuButton"
+-            pref-key="everything_menu.pinned_to_tabstrip"
+-            label="$i18n{showEverythingMenuButton}"
+-            @change="${this.onShowEverythingMenuButtonChange_}">
+-        </settings-toggle-button>
+-      ` : ''}
+-    </div>
++    <!-- Roamux (roam-183): the roamux placement is the sole tab-position
++         control when its flag is on, so the upstream Vertical/Horizontal
++         row and its sub-toggles are suppressed. -->
++    ${!this.roamuxTabStripPositionEnabled_ ? html`
++      <div class="cr-row">
++        <div class="flex cr-padded-text" aria-hidden="true">
++          $i18n{tabStripPosition}
++        </div>
++        <settings-dropdown-menu id="tabStripPosition"
++            label="$i18n{tabStripPosition}" pref-key="vertical_tabs.enabled"
++            .menuOptions="${this.tabStripOptions_}" @settings-control-change="${
++                this.onTabStripPositionSettingsControlChange_}">
++        </settings-dropdown-menu>
++      </div>
++      <div class="list-frame indented-toggles"
++          ?hidden="${!this.verticalTabsEnabledPref_?.value}">
++        ${this.showVerticalTabsExpandOnHoverSetting_() ? html`
++          <settings-toggle-button id="showVerticalTabsExpandOnHover"
++              pref-key="vertical_tabs.expand_on_hover"
++              label="$i18n{showVerticalTabsExpandOnHover}">
++          </settings-toggle-button>
++        ` : ''}
 +
-         <template is="dom-if" if="[[showVerticalTabsEnabled_]]">
-           <div class="cr-row">
-             <div class="flex cr-padded-text" aria-hidden="true">
++        ${this.showEverythingMenuToggle_() ? html`
++          <settings-toggle-button id="showEverythingMenuButton"
++              pref-key="everything_menu.pinned_to_tabstrip"
++              label="$i18n{showEverythingMenuButton}"
++              @change="${this.onShowEverythingMenuButtonChange_}">
++          </settings-toggle-button>
++        ` : ''}
++      </div>
++    ` : ''}
+     ${this.tabStripUnificationEnabled_ ? html`
+       <div class="list-frame indented-toggles"
+           ?hidden="${!!this.verticalTabsEnabledPref_?.value}">
 diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
-index 7e49761..69b4f4b 100644
+index 775ff04..7b6a840 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
-@@ -230,7 +230,30 @@ export class SettingsAppearancePageElement extends
-       showVerticalTabsEnabled_: {
-         type: Boolean,
-         value() {
--          return loadTimeData.getBoolean('showVerticalTabsEnabled');
-+          // Roamux (roam-183): the roamux placement is the sole tab-position
-+          // control when its flag is on, so the upstream Vertical/Horizontal
-+          // row (this property's only consumer) is suppressed.
-+          return loadTimeData.getBoolean('showVerticalTabsEnabled') &&
-+              !loadTimeData.getBoolean('roamuxTabStripPositionEnabled');
-+        },
-+      },
-+
-+      roamuxTabStripPositionEnabled_: {
-+        type: Boolean,
-+        value() {
-+          return loadTimeData.getBoolean('roamuxTabStripPositionEnabled');
-+        },
-+      },
-+
-+      roamuxTabStripPositionOptions_: {
-+        type: Array,
-+        value() {
-+          return [
-+            {value: 0, name: 'Top'},
-+            {value: 1, name: 'Bottom'},
-+            {value: 2, name: 'Left'},
-+            {value: 3, name: 'Right'},
-+          ];
-         },
-       },
+@@ -152,6 +152,7 @@ export class SettingsAppearancePageElement extends
+       themeIdPref_: {type: Object},
+       themePolicyColorPref_: {type: Object},
+       verticalTabsEnabledPref_: {type: Object},
++      roamuxTabStripPositionPref_: {type: Object},
  
-@@ -288,6 +311,8 @@ export class SettingsAppearancePageElement extends
-   declare private defaultZoom_: number;
-   declare private isWallpaperPolicyControlled_: boolean;
-   declare private fontSizeOptions_: DropdownMenuOptionList;
-+  declare private roamuxTabStripPositionEnabled_: boolean;
-+  declare private roamuxTabStripPositionOptions_: DropdownMenuOptionList;
-   declare private colorSchemeModeOptions_:
-       Array<{value: ColorSchemeMode, name: string}>;
-   declare private selectedColorSchemeMode_: ColorSchemeMode|undefined;
-@@ -590,6 +615,12 @@ export class SettingsAppearancePageElement extends
-         this.getPref<boolean>('vertical_tabs.enabled').value;
+       // <if expr="is_linux">
+       themeSystemThemePref_: {type: Object},
+@@ -176,6 +177,8 @@ export class SettingsAppearancePageElement extends
+       showGlassEffectEnabled_: {type: Boolean},
+       // </if>
+       tabStripOptions_: {type: Array},
++      roamuxTabStripPositionEnabled_: {type: Boolean},
++      roamuxTabStripPositionOptions_: {type: Array},
+       ntpSimplificationBookmarksBarEnabled_: {type: Boolean},
+       bookmarksBarOptions_: {type: Array},
+       showOrganizerPanelEnabled_: {type: Boolean},
+@@ -225,6 +228,8 @@ export class SettingsAppearancePageElement extends
+       undefined;
+   protected accessor verticalTabsEnabledPref_: PrefObject<boolean>|undefined =
+       undefined;
++  protected accessor roamuxTabStripPositionPref_:
++      PrefObject<number>|undefined = undefined;
+ 
+   // <if expr="is_linux">
+   private accessor themeSystemThemePref_: PrefObject<number>|undefined =
+@@ -273,6 +278,15 @@ export class SettingsAppearancePageElement extends
+     {value: 'false', name: loadTimeData.getString('uiFeatureAlignTop')},
+   ];
+ 
++  protected accessor roamuxTabStripPositionEnabled_: boolean =
++      loadTimeData.getBoolean('roamuxTabStripPositionEnabled');
++  protected accessor roamuxTabStripPositionOptions_: DropdownMenuOptionList = [
++    {value: 0, name: 'Top'},
++    {value: 1, name: 'Bottom'},
++    {value: 2, name: 'Left'},
++    {value: 3, name: 'Right'},
++  ];
++
+   // The values in this array must match the BookmarkBarVisibilityState enum
+   // defined in components/bookmarks/common/bookmark_bar_visibility_state.h.
+   protected accessor bookmarksBarOptions_: DropdownMenuOptionList = [
+@@ -354,6 +368,7 @@ export class SettingsAppearancePageElement extends
+       'side_panel.alignment_overrides': 'sidePanelAlignmentOverridesPref_',
+       'side_panel.is_right_aligned': 'sidePanelIsRightAlignedPref_',
+       'toolbar.pinned_actions': 'pinnedActionsPref_',
++      'roamux.tabs.strip_position': 'roamuxTabStripPositionPref_',
+       'vertical_tabs.enabled': 'verticalTabsEnabledPref_',
+       'webkit.webprefs.default_font_size': 'defaultFontSizePref_',
+     });
+@@ -726,6 +741,13 @@ export class SettingsAppearancePageElement extends
    }
+ 
  
 +  // Roamux (roam-184): the roamux placement sub-toggles ride under the roamux
 +  // row only for the vertical placements (Left=2, Right=3).
-+  private showRoamuxVerticalSubToggles_(placement: number): boolean {
++  protected showRoamuxVerticalSubToggles_(): boolean {
++    const placement = this.roamuxTabStripPositionPref_?.value;
 +    return placement === 2 || placement === 3;
 +  }
 +
- 
-   private onManagedDialogClosed_() {
+   protected onManagedDialogClose_() {
      this.showManagedThemeDialog_ = false;
-diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 5ef79ef4e8..a087bb5eac 100644
---- a/chrome/browser/ui/BUILD.gn
-+++ b/chrome/browser/ui/BUILD.gn
-@@ -377,6 +377,7 @@ static_library("ui") {
-     "//chrome/browser/preloading/prefetch/no_state_prefetch",
-     "//chrome/browser/privacy_sandbox:headers",
-     "//chrome/browser/profiles",
-+    "//roamux/common",
+   }
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+index 9b02231..179d20b 100644
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -261,6 +261,7 @@ source_set("impl") {
      "//chrome/browser/profiles:misc",
      "//chrome/browser/profiles:profile",
-     "//chrome/browser/profiles:profile_manager",
+     "//chrome/browser/regional_capabilities",
++    "//roamux/common",
+     "//chrome/browser/renderer_context_menu:bubble_models",
+     "//chrome/browser/resources/settings:resources_grit",
+     "//chrome/browser/resources/settings_shared:resources_grit",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index b8170f520a..e77aea98dd 100644
+index f7eca2d..d7e7a46 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -48,6 +48,7 @@
+@@ -61,6 +61,7 @@
  #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
  #include "chrome/browser/ui/toasts/toast_features.h"
  #include "chrome/browser/ui/ui_features.h"
@@ -140,13 +204,13 @@ index b8170f520a..e77aea98dd 100644
  #include "chrome/browser/ui/webui/management/management_ui.h"
  #include "chrome/browser/ui/webui/policy_indicator_localized_strings_provider.h"
  #include "chrome/browser/ui/webui/settings/glic_handler.h"
-@@ -582,6 +583,9 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
+@@ -658,6 +659,9 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
+   html_source->AddBoolean(
+       "showHoverCardImagesOption",
        base::FeatureList::IsEnabled(features::kTabHoverCardImages));
-   html_source->AddBoolean("showVerticalTabsEnabled",
-                           tabs::IsVerticalTabsFeatureEnabled());
 +  html_source->AddBoolean("roamuxTabStripPositionEnabled",
 +                          base::FeatureList::IsEnabled(
 +                              roamux::features::kTabStripPosition));
-   html_source->AddBoolean("showVerticalTabsExpandOnHoverEnabled",
-                           tabs::IsVerticalTabsExpandOnHoverFeatureEnabled());
-   html_source->AddBoolean(
+   html_source->AddBoolean("showGlassEffectEnabled",
+                           features::IsGlassFrameEnabled());
+   html_source->AddBoolean("showOrganizerPanelEnabled",

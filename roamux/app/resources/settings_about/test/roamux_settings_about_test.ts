@@ -46,7 +46,7 @@ suite('RoamuxSettingsAbout', function() {
   }
 
   test('branded logo and title render', function() {
-    const logo = q('#product-logo') as HTMLImageElement | null;
+    const logo = q('#productLogo') as HTMLImageElement | null;
     assertTrue(!!logo);
     // The branded logo is the settings-served Roamux asset, not the channel
     // logo theme resource.

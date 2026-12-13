@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
-index 1f6143e864..f1421099f7 100644
+index 5bbc68b..59d2b00 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -482,6 +482,15 @@ build_webui("build") {
+@@ -841,6 +841,15 @@ build_webui("build") {
              "$root_gen_dir/chrome/browser/resources/settings_shared/tsc/*",
              target_gen_dir) ]
  
@@ -18,111 +18,92 @@ index 1f6143e864..f1421099f7 100644
    if (is_chromeos) {
      # TODO(crbug.com/1013466): Browser Settings should not depend on ash/webui/
      # code. The codepath needing this (in people_page.ts) should be removed when
-@@ -498,8 +507,9 @@ build_webui("build") {
-       "settings.js",
-       "lazy_load.js",
-     ]
--    optimize_webui_excludes =
--        [ "chrome://resources/mojo/skia/public/mojom/skcolor.mojom-webui.js" ]
-+    optimize_webui_excludes = [
-+      "chrome://resources/mojo/skia/public/mojom/skcolor.mojom-webui.js",
-+    ]
-     optimize_webui_external_paths =
-         [ "/shared/settings|" + rebase_path(
-               "$root_gen_dir/chrome/browser/resources/settings_shared/tsc",
-diff --git a/chrome/browser/resources/settings/about_page/about_page.html b/chrome/browser/resources/settings/about_page/about_page.html
-index 5069802bf7..24bb719dac 100644
---- a/chrome/browser/resources/settings/about_page/about_page.html
-+++ b/chrome/browser/resources/settings/about_page/about_page.html
-@@ -47,11 +47,23 @@
-     </style>
-     <settings-section page-title="$i18n{aboutPageTitle}">
-       <div class="cr-row two-line first">
--        <img id="product-logo" on-click="onProductLogoClick_"
--            srcset="chrome://theme/current-channel-logo@1x 1x,
--                    chrome://theme/current-channel-logo@2x 2x"
--            alt="$i18n{aboutProductLogoAlt}"
--            role="presentation">
-+        <!-- roam-140: the branded Roamux logo (settings-served asset) or the
-+          native channel logo, gated by roamuxBrandedAbout. -->
-+        <template is="dom-if" if="[[roamuxBrandedAbout_]]">
-+          <!-- roam-167: 48x48 — roamux_logo.svg is 512x512 intrinsic and the
-+            upstream #product-logo has no size rule (it assumed a 32px channel
-+            PNG), so without this the tile fills the whole card. -->
-+          <img id="product-logo" class="roamux-logo" width="48" height="48"
-+              src="chrome://settings/roamux_about/roamux_logo.svg"
-+              alt="$i18n{aboutProductLogoAlt}" role="presentation">
-+        </template>
-+        <template is="dom-if" if="[[!roamuxBrandedAbout_]]">
-+          <img id="product-logo" on-click="onProductLogoClick_"
-+              srcset="chrome://theme/current-channel-logo@1x 1x,
-+                      chrome://theme/current-channel-logo@2x 2x"
-+              alt="$i18n{aboutProductLogoAlt}"
-+              role="presentation">
-+        </template>
-         <div class="product-title">$i18n{aboutProductTitle}</div>
+diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
+index f736b23..894653c 100644
+--- a/chrome/browser/resources/settings/about_page/about_page.html.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
+@@ -12,10 +12,21 @@ export function getHtml(this: SettingsAboutPageElement) {
+   return html`<!--_html_template_start_-->
+ <settings-section page-title="$i18n{aboutPageTitle}">
+   <div class="cr-row two-line first">
+-    <img id="productLogo" @click="${this.onProductLogoClick_}"
+-        srcset="chrome://theme/current-channel-logo@1x 1x,
+-                chrome://theme/current-channel-logo@2x 2x"
+-        alt="$i18n{aboutProductLogoAlt}" role="presentation">
++    <!-- roam-140: the branded Roamux logo (settings-served asset) or the
++      native channel logo, gated by roamuxBrandedAbout. -->
++    ${this.roamuxBrandedAbout_ ? html`
++      <!-- roam-167: 48x48 — roamux_logo.svg is 512x512 intrinsic and the
++        upstream #productLogo has no size rule (it assumed a 32px channel
++        PNG), so without this the tile fills the whole card. -->
++      <img id="productLogo" class="roamux-logo" width="48" height="48"
++          src="chrome://settings/roamux_about/roamux_logo.svg"
++          alt="$i18n{aboutProductLogoAlt}" role="presentation">
++    ` : html`
++      <img id="productLogo" @click="${this.onProductLogoClick_}"
++          srcset="chrome://theme/current-channel-logo@1x 1x,
++                  chrome://theme/current-channel-logo@2x 2x"
++          alt="$i18n{aboutProductLogoAlt}" role="presentation">
++    `}
+     <div class="product-title">$i18n{aboutProductTitle}</div>
+   </div>
+   <div class="cr-row two-line">
+@@ -41,6 +52,14 @@ export function getHtml(this: SettingsAboutPageElement) {
+             aria-label="$i18nPolymer{aboutLearnMoreUpdatingErrors}">
+           $i18n{learnMore}
+         </a>
++        <!-- roam-160: the dimmed raw-Sparkle line (alpha only — makes our
++          bug reports usable; drop before a stable release). -->
++        ${this.roamuxBrandedAbout_ ? html`
++          <div class="secondary" id="roamuxUpdateDetail"
++              ?hidden="${!this.roamuxUpdateDetail_}">
++            ${this.roamuxUpdateDetail_}
++          </div>
++        ` : ''}
        </div>
-       <div class="cr-row two-line">
-@@ -84,6 +96,14 @@
-                 aria-label="$i18nPolymer{aboutLearnMoreUpdatingErrors}">
-               $i18n{learnMore}
-             </a>
-+            <!-- roam-160: the dimmed raw-Sparkle line (alpha only — makes our
-+              bug reports usable; drop before a stable release). -->
-+            <template is="dom-if" if="[[roamuxBrandedAbout_]]">
-+              <div class="secondary" id="roamuxUpdateDetail"
-+                  hidden="[[!roamuxUpdateDetail_]]">
-+                [[roamuxUpdateDetail_]]
-+              </div>
-+            </template>
-           </div>
-           <span id="deprecationWarning"
-               hidden="[[!obsoleteSystemInfo_.obsolete]]">
-@@ -95,10 +115,33 @@
-           </span>
+       <span id="deprecationWarning"
+           ?hidden="${!this.obsoleteSystemInfo_.obsolete}">
+@@ -52,10 +71,33 @@ export function getHtml(this: SettingsAboutPageElement) {
+       </span>
  </if>
-           <div class="secondary">$i18n{aboutBrowserVersion}</div>
-+          <!-- roam-156: the upstream Chromium base, on its own line. It cannot
-+            share aboutBrowserVersion's div — that renders as one string. -->
-+          <template is="dom-if" if="[[roamuxBrandedAbout_]]">
-+            <div class="secondary">$i18n{aboutChromiumVersion}</div>
-+          </template>
-         </div>
+       <div class="secondary">$i18n{aboutBrowserVersion}</div>
++      <!-- roam-156: the upstream Chromium base, on its own line. It cannot
++        share aboutBrowserVersion's div — that renders as one string. -->
++      ${this.roamuxBrandedAbout_ ? html`
++        <div class="secondary">$i18n{aboutChromiumVersion}</div>
++      ` : ''}
+     </div>
  <if expr="not is_chromeos">
-         <div class="separator" hidden="[[!showButtonContainer_]]"></div>
-         <span id="buttonContainer" hidden="[[!showButtonContainer_]]">
-+          <!-- roam-160: consent-first update controls in the NATIVE row.
-+            Download/Skip render on NEED_PERMISSION_TO_UPDATE; Try again is a
-+            recovery affordance on FAILED (never on the happy path; suppressed
-+            for signature failures). The show flags are only ever true under
-+            roamuxBrandedAbout. -->
-+          <cr-button id="roamuxDownload" class="action-button"
-+              hidden="[[!showRoamuxDownload_]]"
-+              on-click="onRoamuxDownloadClick_">
-+            $i18n{roamuxUpdateDownload}
-+          </cr-button>
-+          <cr-button id="roamuxSkip" hidden="[[!showRoamuxSkip_]]"
-+              on-click="onRoamuxSkipClick_">
-+            $i18n{roamuxUpdateSkip}
-+          </cr-button>
-+          <cr-button id="roamuxTryAgain" hidden="[[!showRoamuxTryAgain_]]"
-+              on-click="onRoamuxTryAgainClick_">
-+            $i18n{roamuxUpdateTryAgain}
-+          </cr-button>
-           <cr-button id="relaunch" hidden="[[!showRelaunch_]]"
-               on-click="onRelaunchClick_">
-             $i18n{aboutRelaunch}
+     <div class="separator" ?hidden="${!this.showButtonContainer_}"></div>
+     <span id="buttonContainer" ?hidden="${!this.showButtonContainer_}">
++      <!-- roam-160: consent-first update controls in the NATIVE row.
++        Download/Skip render on NEED_PERMISSION_TO_UPDATE; Try again is a
++        recovery affordance on FAILED (never on the happy path; suppressed
++        for signature failures). The show flags are only ever true under
++        roamuxBrandedAbout. -->
++      <cr-button id="roamuxDownload" class="action-button"
++          ?hidden="${!this.showRoamuxDownload_}"
++          @click="${this.onRoamuxDownloadClick_}">
++        $i18n{roamuxUpdateDownload}
++      </cr-button>
++      <cr-button id="roamuxSkip" ?hidden="${!this.showRoamuxSkip_}"
++          @click="${this.onRoamuxSkipClick_}">
++        $i18n{roamuxUpdateSkip}
++      </cr-button>
++      <cr-button id="roamuxTryAgain" ?hidden="${!this.showRoamuxTryAgain_}"
++          @click="${this.onRoamuxTryAgainClick_}">
++        $i18n{roamuxUpdateTryAgain}
++      </cr-button>
+       <cr-button id="relaunch" ?hidden="${!this.showRelaunch_}"
+           @click="${this.onRelaunchClick_}">
+         $i18n{aboutRelaunch}
 diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome/browser/resources/settings/about_page/about_page.ts
-index aa3f435d83..9570776046 100644
+index 0390827..4f5ea8d 100644
 --- a/chrome/browser/resources/settings/about_page/about_page.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.ts
-@@ -19,13 +19,12 @@ import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
- import 'chrome://resources/cr_elements/cr_link_row/cr_link_row.js';
- import 'chrome://resources/cr_elements/icons.html.js';
- import 'chrome://resources/cr_elements/cr_shared_style.css.js';
--
- import {I18nMixin} from 'chrome://resources/cr_elements/i18n_mixin.js';
- import {WebUiListenerMixin} from 'chrome://resources/cr_elements/web_ui_listener_mixin.js';
+@@ -21,9 +21,9 @@ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_
+ import {I18nMixinLit} from 'chrome://resources/cr_elements/i18n_mixin_lit.js';
+ import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
  import {assert} from 'chrome://resources/js/assert.js';
 -// <if expr="_google_chrome">
 +// Roamux (roam-161): ungated — the branded help row opens the Roamux help
@@ -130,74 +111,61 @@ index aa3f435d83..9570776046 100644
  import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
 -// </if>
  import {sanitizeInnerHtml} from 'chrome://resources/js/parse_html_subset.js';
- import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+@@ -77,6 +77,12 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
  
-@@ -62,6 +61,39 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
- 
-   static get properties() {
+   static override get properties() {
      return {
-+      // roam-140: gates the Roamux branding on the settings/help About page.
-+      // Buildflag-driven (ROAMUX_ENABLE_SPARKLE). roam-160: the branded page
-+      // renders updates in the NATIVE row (Sparkle-backed VersionUpdater);
-+      // the embedded card and links row are gone.
-+      roamuxBrandedAbout_: {
-+        type: Boolean,
-+        value() {
-+          return loadTimeData.getBoolean('roamuxBrandedAbout');
-+        },
-+      },
-+
-+      // roam-160: the dimmed raw-Sparkle error line (alpha only). The adapter
-+      // sends "plain copy\nraw detail"; the detail renders separately.
-+      roamuxUpdateDetail_: {
-+        type: String,
-+        value: '',
-+      },
-+
-+      showRoamuxDownload_: {
-+        type: Boolean,
-+        value: false,
-+      },
-+
-+      showRoamuxSkip_: {
-+        type: Boolean,
-+        value: false,
-+      },
-+
-+      showRoamuxTryAgain_: {
-+        type: Boolean,
-+        value: false,
-+      },
-+
-       currentUpdateStatusEvent_: {
-         type: Object,
-         value: {
-@@ -130,11 +162,20 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
-       'updateShowUpdateStatus_(' +
-           'obsoleteSystemInfo_, currentUpdateStatusEvent_)',
-       'updateShowRelaunch_(currentUpdateStatusEvent_)',
--      'updateShowButtonContainer_(showRelaunch_)',
-+      // roam-160: the container shows for ANY visible button, and the Roamux
-+      // consent/retry flags track the status event.
-+      'updateRoamuxButtons_(currentUpdateStatusEvent_)',
-+      'updateShowButtonContainer_(showRelaunch_, showRoamuxDownload_,' +
-+          ' showRoamuxSkip_, showRoamuxTryAgain_)',
-     ];
++      // roam-140/roam-160: branded About page & native update-row controls.
++      roamuxBrandedAbout_: {type: Boolean},
++      roamuxUpdateDetail_: {type: String},
++      showRoamuxDownload_: {type: Boolean},
++      showRoamuxSkip_: {type: Boolean},
++      showRoamuxTryAgain_: {type: Boolean},
+       currentUpdateStatusEvent_: {type: Object},
+       isManaged_: {type: Boolean},
+       managedByIcon_: {type: String},
+@@ -98,6 +104,12 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+     };
+   }
+ 
++  protected accessor roamuxBrandedAbout_: boolean =
++      loadTimeData.getBoolean('roamuxBrandedAbout');
++  protected accessor roamuxUpdateDetail_: string = '';
++  protected accessor showRoamuxDownload_: boolean = false;
++  protected accessor showRoamuxSkip_: boolean = false;
++  protected accessor showRoamuxTryAgain_: boolean = false;
+   private accessor currentUpdateStatusEvent_: UpdateStatusChangedEvent|null = {
+     message: '',
+     progress: 0,
+@@ -163,12 +175,20 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+ 
+     if (changedPrivateProperties.has('currentUpdateStatusEvent_')) {
+       this.showRelaunch_ = this.checkStatus_(UpdateStatus.NEARLY_UPDATED);
++      this.updateRoamuxButtons_();
+     }
+ 
+-    if (changedPrivateProperties.has('showRelaunch_')) {
++    if (changedPrivateProperties.has('currentUpdateStatusEvent_') ||
++        changedPrivateProperties.has('showRelaunch_') ||
++        changedPrivateProperties.has('showRoamuxDownload_') ||
++        changedPrivateProperties.has('showRoamuxSkip_') ||
++        changedPrivateProperties.has('showRoamuxTryAgain_')) {
+       // Hide the button container if all buttons are hidden, otherwise the
+       // container displays an unwanted border (see separator class).
+-      this.showButtonContainer_ = this.showRelaunch_;
++      // roam-160: any visible button keeps the container.
++      this.showButtonContainer_ = this.showRelaunch_ ||
++          this.showRoamuxDownload_ || this.showRoamuxSkip_ ||
++          this.showRoamuxTryAgain_;
+     }
    }
    // </if>
- 
-+  declare private roamuxBrandedAbout_: boolean;
-+  declare private roamuxUpdateDetail_: string;
-+  declare private showRoamuxDownload_: boolean;
-+  declare private showRoamuxSkip_: boolean;
-+  declare private showRoamuxTryAgain_: boolean;
-   declare private currentUpdateStatusEvent_: UpdateStatusChangedEvent|null;
-   declare private isManaged_: boolean;
-   declare private managedByIcon_: string;
-@@ -215,13 +256,70 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+@@ -225,13 +245,68 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
    }
  
-   private onHelpClick_() {
+   protected onHelpClick_() {
 +    // Roamux (roam-161): "Get help with Roamux" must open the Roamux help
 +    // doc, not Google's Chrome support site (chrome::ShowHelp). New tab,
 +    // preserving the row's `external` behaviour.
@@ -209,7 +177,7 @@ index aa3f435d83..9570776046 100644
      this.aboutBrowserProxy_.openHelpPage();
    }
  
-   private onRelaunchClick_() {
+   protected onRelaunchClick_() {
 +    // <if expr="not is_chromeos">
 +    // roam-160: on the branded page, "Relaunch" after NEARLY_UPDATED must go
 +    // through Sparkle (install-on-quit) — the generic relaunch would bypass
@@ -233,7 +201,7 @@ index aa3f435d83..9570776046 100644
 +        status === UpdateStatus.NEED_PERMISSION_TO_UPDATE;
 +    this.showRoamuxSkip_ = this.showRoamuxDownload_;
 +    const message = this.currentUpdateStatusEvent_!.message || '';
-+    const plainCopy = message.split('\n')[0];
++    const plainCopy = message.split('\n')[0] || '';
 +    // Signature-verification failures deliberately offer no retry; neither
 +    // does a dead updater (roam-287/H10 — a retry cannot succeed).
 +    const noRetryCopies = [
@@ -246,18 +214,16 @@ index aa3f435d83..9570776046 100644
 +        branded ? message.split('\n').slice(1).join(' ') : '';
 +  }
 +
-+  private onRoamuxDownloadClick_() {
++  protected onRoamuxDownloadClick_() {
 +    this.aboutBrowserProxy_.roamuxDownloadUpdate();
 +  }
 +
-+  private onRoamuxSkipClick_() {
++  protected onRoamuxSkipClick_() {
 +    this.aboutBrowserProxy_.roamuxSkipUpdate(
 +        this.currentUpdateStatusEvent_!.version || '');
 +  }
 +
-+  private onRoamuxTryAgainClick_() {
-+    // Retry is a fresh check — the same native entry point the page uses on
-+    // open.
++  protected onRoamuxTryAgainClick_() {
 +    this.aboutBrowserProxy_.refreshUpdateStatus();
 +  }
 +  // </if>
@@ -265,23 +231,10 @@ index aa3f435d83..9570776046 100644
    // <if expr="not is_chromeos">
    private updateShowUpdateStatus_() {
      if (this.obsoleteSystemInfo_.endOfLine) {
-@@ -237,7 +335,11 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
-    * container displays an unwanted border (see separator class).
-    */
-   private updateShowButtonContainer_() {
--    this.showButtonContainer_ = this.showRelaunch_;
-+    // roam-160: any visible button keeps the container (upstream hardcoded
-+    // showRelaunch_, which would hide Download/Skip/Try again forever).
-+    this.showButtonContainer_ = this.showRelaunch_ ||
-+        this.showRoamuxDownload_ || this.showRoamuxSkip_ ||
-+        this.showRoamuxTryAgain_;
+@@ -243,13 +318,25 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
    }
  
-   private updateShowRelaunch_() {
-@@ -245,13 +347,25 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
-   }
- 
-   private shouldShowLearnMoreLink_(): boolean {
+   protected shouldShowLearnMoreLink_(): boolean {
 -    return this.currentUpdateStatusEvent_!.status === UpdateStatus.FAILED;
 +    // roam-160: the branded page never links support.google.com; the failure
 +    // copy itself carries the guidance.
@@ -289,7 +242,7 @@ index aa3f435d83..9570776046 100644
 +        this.currentUpdateStatusEvent_!.status === UpdateStatus.FAILED;
    }
  
-   private getUpdateStatusMessage_(): TrustedHTML {
+   protected getUpdateStatusMessage_(): TrustedHTML {
      switch (this.currentUpdateStatusEvent_!.status) {
 -      case UpdateStatus.CHECKING:
        case UpdateStatus.NEED_PERMISSION_TO_UPDATE:
@@ -299,26 +252,26 @@ index aa3f435d83..9570776046 100644
 +        if (this.roamuxBrandedAbout_ &&
 +            this.currentUpdateStatusEvent_!.message) {
 +          return sanitizeInnerHtml(
-+              this.currentUpdateStatusEvent_!.message.split('\n')[0]);
++              this.currentUpdateStatusEvent_!.message.split('\n')[0] || '');
 +        }
 +        return this.i18nAdvanced('aboutUpgradeCheckStarted');
 +      case UpdateStatus.CHECKING:
          return this.i18nAdvanced('aboutUpgradeCheckStarted');
        case UpdateStatus.NEARLY_UPDATED:
          return this.i18nAdvanced('aboutUpgradeRelaunch');
-@@ -276,7 +390,9 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+@@ -274,7 +361,9 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
          let result = '';
          const message = this.currentUpdateStatusEvent_!.message;
          if (message) {
 -          result += message;
 +          // roam-160: the branded page renders only the plain-language line
 +          // here; the raw detail after the newline rides #roamuxUpdateDetail.
-+          result += this.roamuxBrandedAbout_ ? message.split('\n')[0] : message;
++          result += this.roamuxBrandedAbout_ ? (message.split('\n')[0] || '') : message;
          }
          const connectMessage = this.currentUpdateStatusEvent_!.connectionTypes;
          if (connectMessage) {
 diff --git a/chrome/browser/resources/settings/about_page/about_page_browser_proxy.ts b/chrome/browser/resources/settings/about_page/about_page_browser_proxy.ts
-index 10bea4664a..2453c032ad 100644
+index 10bea46..2453c03 100644
 --- a/chrome/browser/resources/settings/about_page/about_page_browser_proxy.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page_browser_proxy.ts
 @@ -59,6 +59,12 @@ export interface AboutPageBrowserProxy {
@@ -355,55 +308,80 @@ index 10bea4664a..2453c032ad 100644
    // <if expr="_google_chrome and is_macosx">
    promoteUpdater() {
      chrome.send('promoteUpdater');
-diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 2cba81221d..4d7a6b1091 100644
---- a/chrome/browser/ui/BUILD.gn
-+++ b/chrome/browser/ui/BUILD.gn
-@@ -8,6 +8,7 @@ import("//build/config/features.gni")
+diff --git a/chrome/browser/ui/webui/help/BUILD.gn b/chrome/browser/ui/webui/help/BUILD.gn
+index 45aa604..a36c835 100644
+--- a/chrome/browser/ui/webui/help/BUILD.gn
++++ b/chrome/browser/ui/webui/help/BUILD.gn
+@@ -3,6 +3,7 @@
+ # found in the LICENSE file.
+ 
+ import("//chrome/common/features.gni")
++import("//roamux/build/buildflags.gni")  # roam-160: roamux_enable_sparkle
+ 
+ source_set("help") {
+   public = [ "version_updater.h" ]
+@@ -47,8 +48,19 @@ source_set("help") {
+       "//chrome/app:generated_resources_grit",
+       "//chrome/browser/updater",
+       "//chrome/updater:browser_sources",
++      "//roamux/app:app_buildflags",
+       "//ui/base",
+     ]
++    if (roamux_enable_sparkle) {
++      sources += [
++        "//roamux/browser/updates/roamux_version_updater.cc",
++        "//roamux/browser/updates/roamux_version_updater.h",
++      ]
++      deps += [
++        "//chrome/browser/profiles:profile",
++        "//roamux/browser/updates:update_service",
++      ]
++    }
+     frameworks = [ "Foundation.framework" ]
+   }
+ 
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+index b41240f..460e4f2 100644
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -4,6 +4,7 @@
+ 
  import("//build/config/ozone.gni")
  import("//build/config/ui.gni")
- import("//chrome/browser/buildflags.gni")
 +import("//roamux/build/buildflags.gni")  # roam-140: roamux_enable_sparkle
- import("//chrome/common/features.gni")
- import("//components/captive_portal/core/features.gni")
- import("//components/compose/features.gni")
-@@ -5714,6 +5715,31 @@ static_library("ui") {
-     "//roamux/browser/tab_visit/tab_visit_command.cc",
-     "//roamux/browser/tab_visit/tab_visit_command.h",
-   ]
+ import("//components/signin/features.gni")
+ import("//third_party/blink/public/public_features.gni")
+ 
+@@ -152,6 +153,7 @@ source_set("settings") {
+     ]
+   }
+ 
++  public_deps += [ "//roamux/app:app_buildflags" ]
+   allow_circular_includes_from = [ "//chrome/browser/ui/safety_hub" ]
+ }
+ 
+@@ -456,6 +458,16 @@ source_set("impl") {
+   if (is_mac) {
+     deps += [ "//roamux/browser/tabs" ]
+   }
 +
-+  # Roamux (roam-140): settings_ui.{h,cc} include the generated
-+  # roamux/app/app_buildflags.h UNCONDITIONALLY (to test
-+  # BUILDFLAG(ROAMUX_ENABLE_SPARKLE)), so its generator is an unconditional dep
-+  # — a clean build must not compile settings_ui before the header exists.
-+  deps += [ "//roamux/app:app_buildflags" ]
-+
-+  # Roamux (roam-156): settings_ui.cc includes the generated
-+  # roamux/common/roamux_version.h for ROAMUX_VERSION_STRING. Same reasoning as
-+  # app_buildflags above — the include is unconditional, so the generator must be
-+  # an unconditional dep or a clean build races it.
-+  deps += [ "//roamux/common:version_header" ]
-+
-+  # Roamux (roam-160): the native settings/help update row. AboutHandler
-+  # dispatches consent commands to the per-profile RoamuxUpdateService, and
-+  # VersionUpdater::Create selects the Sparkle-backed RoamuxVersionUpdater
-+  # (roamux-owned files compiled into this target — the 0009 precedent; the
-+  # mojom-based card bridge is retired).
++  # Roamux (roam-140/roam-156): settings_ui.cc & about_handler.cc include
++  # app_buildflags.h and roamux_version.h unconditionally.
++  deps += [
++    "//roamux/app:app_buildflags",
++    "//roamux/common:version_header",
++  ]
 +  if (roamux_enable_sparkle) {
-+    sources += [
-+      "//roamux/browser/updates/roamux_version_updater.cc",
-+      "//roamux/browser/updates/roamux_version_updater.h",
-+    ]
 +    deps += [ "//roamux/browser/updates:update_service" ]
 +  }
  }
  
- # These are the dependencies for the "ui" target that are outside of
+ source_set("test_support") {
 diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
-index 46209f6de1..857b0d2b9f 100644
+index 6245d5a..d7ce23f 100644
 --- a/chrome/browser/ui/webui/settings/settings_ui.cc
 +++ b/chrome/browser/ui/webui/settings/settings_ui.cc
-@@ -60,8 +60,22 @@
+@@ -62,8 +62,20 @@
  #include "chrome/browser/ui/webui/plural_string_handler.h"
  #include "chrome/browser/ui/webui/sanitized_image/sanitized_image_source.h"
  #include "chrome/browser/ui/webui/settings/about_handler.h"
@@ -413,9 +391,7 @@ index 46209f6de1..857b0d2b9f 100644
 +#include "components/version_info/version_info.h"
 +#include "roamux/app/app_buildflags.h"
 +// roam-156: the About page's version lines — "Roamux <marketing version>
-+// (Developer Build) (arm64)" over "Chromium: <upstream version>". The marketing
-+// version is compiled in from roamux/build/VERSION; VersionUI supplies the arch
-+// segment and IDS_VERSION_UI_UNOFFICIAL the build-type label.
++// (Developer Build) (arm64)" over "Chromium: <upstream version>".
 +#include "base/strings/strcat.h"
  #include "chrome/browser/ui/webui/settings/accessibility_main_handler.h"
  #include "chrome/browser/ui/webui/settings/appearance_handler.h"
@@ -426,77 +402,38 @@ index 46209f6de1..857b0d2b9f 100644
  #if BUILDFLAG(IS_MAC)
  #include "roamux/browser/ui/webui/roamux_shortcuts_handler.h"
  #endif
-@@ -499,6 +513,83 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+@@ -517,6 +529,44 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
    AddLocalizedStrings(html_source, profile, web_ui->GetWebContents());
    AddSecurityData(html_source);
  
-+  // roam-140: the branded chrome://settings/help About page; roam-160: updates
-+  // render in the NATIVE row (the Sparkle-backed RoamuxVersionUpdater behind
-+  // VersionUpdater::Create, patch 0040) — the embedded card, its Mojo binder,
-+  // the `updatesAvailable` gate, and the Website/GitHub links row are retired.
-+  // The overrides land AFTER AddLocalizedStrings() so the page-scoped Roamux
-+  // About strings win over upstream Chromium branding (a subset #132's global
-+  // GRIT rebrand will generalize).
++  // roam-140/roam-160: the branded chrome://settings/help About page.
 +  html_source->AddBoolean("roamuxBrandedAbout",
 +                          BUILDFLAG(ROAMUX_ENABLE_SPARKLE));
-+  // roam-160: the native row's consent/recovery buttons, plus the
-+  // signature-failure copy the page compares against to suppress retry
-+  // (security-relevant failures get no breezy "try again"). Registered in
-+  // every build shape — template substitution CHECKs on missing keys (the
-+  // roam-156 rule below).
 +  html_source->AddString("roamuxUpdateDownload", "Download");
 +  html_source->AddString("roamuxUpdateSkip", "Skip this version");
 +  html_source->AddString("roamuxUpdateTryAgain", "Try again");
 +  html_source->AddString("roamuxUpdateErrSignature",
 +                         "The update couldn't be verified and wasn't"
 +                         " installed.");
-+  // roam-287 (grill H10): the dead-updater copy — a Sparkle updater that
-+  // failed to start; the page hides "Try again" for it as well.
 +  html_source->AddString("roamuxUpdateErrUnavailable",
 +                         "Updates aren't available in this build.");
 +#if BUILDFLAG(ROAMUX_ENABLE_SPARKLE)
-+  // roam-160 (step-8): the obsolete-system deprecation link must not point at
-+  // support.google.com on the branded page either — repoint at the repo docs.
 +  html_source->AddString(
 +      "aboutObsoleteSystemURL",
 +      "https://github.com/xinquan568/roamux/blob/main/docs/help.md");
 +#endif
-+  // roam-156: `productName`, `version` and `aboutChromiumVersion` are keys the
-+  // SERVED html references ($i18n{...} in settings_menu.html /
-+  // about_page.html). Template substitution runs over the whole file at serve
-+  // time and CHECKs on a missing key — dom-if gates rendering, not substitution
-+  // — so these must be registered in EVERY build shape, including flag-off.
-+  // Gate the value, not the key. (aboutBrowserVersion is exempt: upstream's
-+  // AddLocalizedStrings already registers it, so we only override it, below.)
 +  html_source->AddString("productName", "Roamux");
-+  // The ROAMUX marketing version (0.0.1-alpha.6), not the Chromium version this
-+  // overlay is pinned to. Feeds the left-nav About chip; rendering
-+  // GetVersionNumber() here is what produced "About Roamux149.0.7827.201".
 +  html_source->AddString("version", ROAMUX_VERSION_STRING);
-+  // Second line of the About version block: the upstream base. It cannot share
-+  // aboutBrowserVersion's <div class="secondary"> — that renders as one string
-+  // — so about_page.html gives it its own div, gated on roamuxBrandedAbout.
 +  html_source->AddString(
 +      "aboutChromiumVersion",
 +      base::StrCat({"Chromium: ", version_info::GetVersionNumber()}));
 +#if BUILDFLAG(ROAMUX_ENABLE_SPARKLE)
-+  // roam-156: composed, not IDS_SETTINGS_ABOUT_PAGE_BROWSER_VERSION — that
-+  // string hardcodes a "Version " prefix, and we want "Roamux <v>". Build type
-+  // is forced to IDS_VERSION_UI_UNOFFICIAL ("Developer Build"): these are
-+  // unsigned personal alphas, and is_official_build is a compiler-optimization
-+  // switch, not a labeling switch, so the honest label has to move here.
-+  // Overrides an upstream-registered key, so it is safe to gate: flag-off keeps
-+  // upstream's "Version <chromium>" line verbatim.
 +  html_source->AddString(
 +      "aboutBrowserVersion",
 +      base::StrCat(
 +          {"Roamux ", ROAMUX_VERSION_STRING, " (",
 +           l10n_util::GetStringUTF8(IDS_VERSION_UI_UNOFFICIAL), ") ",
 +           l10n_util::GetStringUTF8(VersionUI::VersionProcessorVariation())}));
-+  // roam-167: the About section header + left-nav chip both render
-+  // $i18n{aboutPageTitle} (IDS_SETTINGS_ABOUT_PROGRAM = "About Chromium").
-+  // Override it deterministically instead of relying on the E9 GRIT rebrand,
-+  // which only runs in release builds — so dev builds showed "About Chromium".
 +  html_source->AddString("aboutPageTitle", "About Roamux");
 +  html_source->AddString("aboutProductTitle", "Roamux");
 +  html_source->AddString("aboutProductCopyright",
@@ -511,35 +448,35 @@ index 46209f6de1..857b0d2b9f 100644
  
    content::URLDataSource::Add(
 diff --git a/chrome/test/data/webui/BUILD.gn b/chrome/test/data/webui/BUILD.gn
-index af5fd85adb..71d0d42da1 100644
+index 634f18f..04ab291 100644
 --- a/chrome/test/data/webui/BUILD.gn
 +++ b/chrome/test/data/webui/BUILD.gn
-@@ -82,6 +82,7 @@ source_set("browser_tests") {
-       "new_tab_shared/new_tab_shared_browsertest.cc",
+@@ -138,6 +138,7 @@ source_set("browser_tests") {
        "omnibox_popup/omnibox_popup_browsertest.cc",
        "optimization_guide_internals/optimization_guide_internals_browsertest.cc",
+       "organizer_panel/organizer_panel_browsertest.cc",
 +      "//roamux/app/resources/settings_about/test/roamux_settings_about_browsertest.cc",
        "password_manager/password_manager_browsertest.cc",
        "password_manager_internals/password_manager_internals_browsertest.cc",
-       "privacy_sandbox/internals/privacy_sandbox_internals_browsertest.cc",
-@@ -602,6 +603,7 @@ generate_grd("build_grd") {
-       "new_tab_shared:build_grdp",
+       "sandbox/sandbox_browsertest.cc",
+@@ -802,6 +803,7 @@ generate_grd("build_grd") {
        "omnibox_popup:build_grdp",
        "optimization_guide_internals:build_grdp",
+       "organizer_panel:build_grdp",
 +      "//roamux/app/resources/settings_about/test:build_grdp",
        "password_manager:build_grdp",
        "password_manager_internals:build_grdp",
-       "privacy_sandbox/internals:build_grdp",
-@@ -665,6 +667,7 @@ generate_grd("build_grd") {
-       "$target_gen_dir/new_tab_page/resources.grdp",
+       "sandbox:build_grdp",
+@@ -867,6 +869,7 @@ generate_grd("build_grd") {
        "$target_gen_dir/omnibox_popup/resources.grdp",
        "$target_gen_dir/optimization_guide_internals/resources.grdp",
+       "$target_gen_dir/organizer_panel/resources.grdp",
 +      "$root_gen_dir/roamux/app/resources/settings_about/test/resources.grdp",
        "$target_gen_dir/password_manager/resources.grdp",
        "$target_gen_dir/password_manager_internals/resources.grdp",
-       "$target_gen_dir/privacy_sandbox/internals/resources.grdp",
+       "$target_gen_dir/sandbox/resources.grdp",
 diff --git a/chrome/test/data/webui/settings/test_about_page_browser_proxy.ts b/chrome/test/data/webui/settings/test_about_page_browser_proxy.ts
-index 89b2a7f5ef..3792c7a765 100644
+index 89b2a7f..3792c7a 100644
 --- a/chrome/test/data/webui/settings/test_about_page_browser_proxy.ts
 +++ b/chrome/test/data/webui/settings/test_about_page_browser_proxy.ts
 @@ -14,6 +14,8 @@ export class TestAboutPageBrowserProxy extends TestBrowserProxy implements

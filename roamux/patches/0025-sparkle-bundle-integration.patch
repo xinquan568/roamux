@@ -35,7 +35,7 @@ index e7bfa73..2881f9a 100644
        ":chrome_resources",
        ":chrome_versioned_bundle_data",
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 5386c52..ad0f92f 100644
+index fc1e877..0f75606 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
 @@ -9,6 +9,7 @@ import("//build/config/chrome_build.gni")
@@ -51,10 +51,10 @@ index 5386c52..ad0f92f 100644
  
    deps = [
 +    "//roamux/app:app_buildflags",
+     "//roamux/common",
      ":active_use_util",
      ":after_startup_task_utils",
-     ":bad_message",
-@@ -1453,6 +1455,13 @@ source_set("core") {
+@@ -1454,6 +1456,13 @@ source_set("core") {
      "//ui/webui/tracked_element",
    ]
  

@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-index 9f7356be69..f2479b7701 100644
+index e7b8396..91ad2b7 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-@@ -211,6 +211,11 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+@@ -229,6 +229,11 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
        settings_api::PrefType::kBoolean;
    (*s_allowlist)["roamux.tabs.strip_position"] =
        settings_api::PrefType::kNumber;
@@ -14,134 +14,130 @@ index 9f7356be69..f2479b7701 100644
  
    // Miscellaneous
    (*s_allowlist)[::embedder_support::kAlternateErrorPagesEnabled] =
-diff --git a/chrome/browser/resources/settings/people_page/manage_profile.html b/chrome/browser/resources/settings/people_page/manage_profile.html
-index b1caa27505..3d37a18fde 100644
---- a/chrome/browser/resources/settings/people_page/manage_profile.html
-+++ b/chrome/browser/resources/settings/people_page/manage_profile.html
-@@ -120,4 +120,23 @@
-   </div>
-   <div class="hr"></div>
- </template>
-+<!-- Roamux (roam-213): designate this profile for external opens. Stamped
-+     only when the RoamuxExternalOpenProfile feature is enabled. -->
-+<template is="dom-if" if="[[externalOpenProfileVisible_]]">
-+  <div id="externalOpenRow" class="hr">
-+    <div class="flex" id="externalOpenLabelWrapper">
-+      <div>Use this profile for external links and files</div>
-+      <div class="secondary">
-+        Files and links opened from other apps always open in this profile
+diff --git a/chrome/browser/resources/settings/people_page/manage_profile.html.ts b/chrome/browser/resources/settings/people_page/manage_profile.html.ts
+index 37c7dde..2d1073b 100644
+--- a/chrome/browser/resources/settings/people_page/manage_profile.html.ts
++++ b/chrome/browser/resources/settings/people_page/manage_profile.html.ts
+@@ -56,6 +56,23 @@ export function getHtml(this: SettingsManageProfileElement) {
+     </div>
+     <div class="hr"></div>
+   ` : ''}
++  <!-- Roamux (roam-213): designate this profile for external opens. Stamped
++       only when the RoamuxExternalOpenProfile feature is enabled. -->
++  ${this.externalOpenProfileVisible_ ? html`
++    <div id="externalOpenRow" class="hr">
++      <div class="flex" id="externalOpenLabelWrapper">
++        <div>Use this profile for external links and files</div>
++        <div class="secondary">
++          Files and links opened from other apps always open in this profile
++        </div>
 +      </div>
++      <cr-toggle id="externalOpenToggle"
++          ?checked="${this.computeExternalOpenChecked_()}"
++          @change="${this.onExternalOpenToggleChange_}"
++          aria-labelledby="externalOpenLabelWrapper">
++      </cr-toggle>
 +    </div>
-+    <cr-toggle id="externalOpenToggle"
-+        checked="[[computeExternalOpenChecked_(
-+            prefs.roamux.profiles.external_open_mode.value,
-+            prefs.roamux.profiles.external_open_profile.value)]]"
-+        on-change="onExternalOpenToggleChange_"
-+        aria-labelledby="externalOpenLabelWrapper">
-+    </cr-toggle>
-+  </div>
-+</template>
++  ` : ''}
  </settings-subpage>
+ <!--_html_template_end_-->`;
+ }
 diff --git a/chrome/browser/resources/settings/people_page/manage_profile.ts b/chrome/browser/resources/settings/people_page/manage_profile.ts
-index 921e4fb41a..a9380ccf9a 100644
+index 7efd241..2f6d56d 100644
 --- a/chrome/browser/resources/settings/people_page/manage_profile.ts
 +++ b/chrome/browser/resources/settings/people_page/manage_profile.ts
-@@ -17,6 +17,7 @@ import 'chrome://resources/cr_elements/cr_tooltip/cr_tooltip.js';
+@@ -15,6 +15,8 @@ import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
+ import 'chrome://resources/cr_elements/cr_tooltip/cr_tooltip.js';
  import '../settings_page/settings_subpage.js';
- import '../settings_shared.css.js';
  
-+import {PrefsMixin} from '/shared/settings/prefs/prefs_mixin.js';
++import {PrefService} from '/shared/settings/prefs2/pref_service.js';
++import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
  import type {ProfileInfo} from '/shared/settings/people_page/profile_info_browser_proxy.js';
  import {ProfileInfoBrowserProxyImpl} from '/shared/settings/people_page/profile_info_browser_proxy.js';
  import type {CrInputElement} from 'chrome://resources/cr_elements/cr_input/cr_input.js';
-@@ -34,8 +35,8 @@ import {getTemplate} from './manage_profile.html.js';
+@@ -34,8 +36,8 @@ import {getHtml} from './manage_profile.html.js';
  import type {ManageProfileBrowserProxy} from './manage_profile_browser_proxy.js';
  import {ManageProfileBrowserProxyImpl, ProfileShortcutStatus} from './manage_profile_browser_proxy.js';
  
 -const SettingsManageProfileElementBase =
--    SettingsViewMixin(RouteObserverMixin(WebUiListenerMixin(PolymerElement)));
-+const SettingsManageProfileElementBase = SettingsViewMixin(
-+    RouteObserverMixin(WebUiListenerMixin(PrefsMixin(PolymerElement))));
+-    SettingsViewMixinLit(WebUiListenerMixinLit(CrLitElement));
++const SettingsManageProfileElementBase = SettingsViewMixinLit(
++    WebUiListenerMixinLit(PrefServiceObserverMixinLit(CrLitElement)));
  
  export interface SettingsManageProfileElement {
    $: {
-@@ -97,6 +98,15 @@ export class SettingsManageProfileElement extends
-         },
-       },
+@@ -87,6 +89,11 @@ export class SettingsManageProfileElement extends
+       isProfileShortcutSettingVisible_: {type: Boolean},
  
+       hasEnterpriseLabel_: {type: Boolean},
 +      // Roamux (roam-213): the external-open toggle is stamped only when the
 +      // RoamuxExternalOpenProfile feature is enabled.
-+      externalOpenProfileVisible_: {
-+        type: Boolean,
-+        value() {
-+          return loadTimeData.getBoolean('roamuxExternalOpenProfileEnabled');
-+        },
-+      },
-+
++      externalOpenProfileVisible_: {type: Boolean},
++      externalOpenModePref_: {type: Object},
++      externalOpenProfilePref_: {type: Object},
  
        /**
         * TODO(dpapad): Move this back to the HTML file when the Polymer2 version
-@@ -117,6 +127,7 @@ export class SettingsManageProfileElement extends
-   declare availableIcons: AvatarIcon[];
-   declare private isProfileShortcutSettingVisible_: boolean;
-   declare private hasEnterpriseLabel_: boolean;
-+  declare private externalOpenProfileVisible_: boolean;
-   declare private pattern_: string;
+@@ -105,6 +112,12 @@ export class SettingsManageProfileElement extends
+   protected accessor isProfileShortcutSettingVisible_: boolean = false;
+   protected accessor hasEnterpriseLabel_: boolean =
+       loadTimeData.getBoolean('hasEnterpriseLabel');
++  protected accessor externalOpenProfileVisible_: boolean =
++      loadTimeData.getBoolean('roamuxExternalOpenProfileEnabled');
++  private accessor externalOpenModePref_:
++      chrome.settingsPrivate.PrefObject<number>|undefined = undefined;
++  private accessor externalOpenProfilePref_:
++      chrome.settingsPrivate.PrefObject<string>|undefined = undefined;
+   protected accessor pattern_: string = '.*\\S.*';
    private browserProxy_: ManageProfileBrowserProxy =
        ManageProfileBrowserProxyImpl.getInstance();
-@@ -137,6 +148,28 @@ export class SettingsManageProfileElement extends
+@@ -123,6 +136,35 @@ export class SettingsManageProfileElement extends
+         this.onProfileInfoChanged_.bind(this));
+     this.addWebUiListener(
          'profile-info-changed', this.onProfileInfoChanged_.bind(this));
-   }
- 
++
++    this.mirrorPrefs({
++      'roamux.profiles.external_open_mode': 'externalOpenModePref_',
++      'roamux.profiles.external_open_profile': 'externalOpenProfilePref_',
++    });
++  }
++
 +  // Roamux (roam-213): checked iff mode says "designated" AND the designated
 +  // base name is THIS profile's directory (single-owner semantics live in the
 +  // Local State pref pair).
-+  private computeExternalOpenChecked_(mode: number, baseName: string): boolean {
-+    return mode === 1 &&
-+        baseName === loadTimeData.getString('roamuxProfileDirBaseName');
++  protected computeExternalOpenChecked_(): boolean {
++    return this.externalOpenModePref_?.value === 1 &&
++        this.externalOpenProfilePref_?.value ===
++            loadTimeData.getString('roamuxProfileDirBaseName');
 +  }
 +
-+  private onExternalOpenToggleChange_(e: CustomEvent<boolean>) {
++  protected onExternalOpenToggleChange_(e: CustomEvent<boolean>) {
++    const prefService = PrefService.getInstance();
 +    if (e.detail) {
 +      // Target FIRST, mode=1 LAST — the designation only becomes active once
 +      // the target value is valid (no transient stale-target activation).
-+      this.setPrefValue(
++      prefService.setPrefValue(
 +          'roamux.profiles.external_open_profile',
 +          loadTimeData.getString('roamuxProfileDirBaseName'));
-+      this.setPrefValue('roamux.profiles.external_open_mode', 1);
++      prefService.setPrefValue('roamux.profiles.external_open_mode', 1);
 +    } else {
 +      // Unchecking clears the mode only; the stored name is inert at mode 0.
-+      this.setPrefValue('roamux.profiles.external_open_mode', 0);
++      prefService.setPrefValue('roamux.profiles.external_open_mode', 0);
 +    }
-+  }
-+
+   }
+ 
    override currentRouteChanged(newRoute: Route, oldRoute?: Route) {
-     super.currentRouteChanged(newRoute, oldRoute);
- 
-diff --git a/chrome/browser/resources/settings/people_page/people_page_index.html b/chrome/browser/resources/settings/people_page/people_page_index.html
-index 1d5c5ddd8b..a5c383c8c1 100644
---- a/chrome/browser/resources/settings/people_page/people_page_index.html
-+++ b/chrome/browser/resources/settings/people_page/people_page_index.html
-@@ -23,6 +23,7 @@
- <if expr="not is_chromeos">
-    <settings-manage-profile slot="view" id="manageProfile"
-        data-parent-view-id="parent" profile-name="[[profileName_]]"
-+       prefs="{{prefs}}"
-        route-path$="[[routes_.MANAGE_PROFILE.path]]">
-    </settings-manage-profile>
- 
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 454d45ec1a..f1a9b5b416 100644
+index 57a6c84..c4ae485 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -2254,6 +2254,15 @@ void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
+@@ -2668,6 +2668,14 @@ void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
  #endif
    AddBrowserSyncPageStrings(html_source);
    AddSharedSyncPageStrings(html_source);
 +
 +  // Roamux (roam-213): the manageProfile external-open toggle needs the
-+  // feature gate and the current profile's directory base name (the page has
-+  // no other way to know which string to write to the Local State pref).
++  // feature gate and the current profile's directory base name.
 +  html_source->AddBoolean("roamuxExternalOpenProfileEnabled",
 +                          base::FeatureList::IsEnabled(
 +                              roamux::features::kRoamuxExternalOpenProfile));

@@ -1,86 +1,80 @@
-diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-index 3cb9e3a..3fbbf78 100644
---- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
-+++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-@@ -39,6 +39,32 @@
-           border-bottom: var(--cr-separator-line);  /* override */
-         }
-       }
-+      /* roam-157: the branded About entry is a two-line chip (glyph + title +
-+         version). Scoped to #about-menu so the shared single-line .cr-nav-menu-item
-+         rows keep their height/alignment. The 20px logo margin matches the spacing the
-+         shared style gives cr-icon/iron-icon, so the glyph aligns with every nav icon. */
-+      #about-menu #roamuxMenuLogo {
-+        flex-shrink: 0;
-+        margin-inline-end: 20px;
-+      }
-+      #about-menu #roamuxMenuText {
-+        display: flex;
-+        flex-direction: column;
-+        justify-content: center;
-+        line-height: 1.35;
-+      }
-+      #about-menu #roamuxMenuVersion {
-+        color: var(--cr-secondary-text-color);
-+        font-size: 11px;
-+        font-weight: 400;
-+      }
-+      /* roam-167: when the About entry is selected, the shared style flips the
-+         item text to the selected colour (dark in dark mode). The secondary grey
-+         above does not follow that, leaving "v <version>" low-contrast on the
-+         selected background — so match the title colour when selected. */
-+      #about-menu[selected] #roamuxMenuVersion {
-+        color: inherit;
-+      }
-     </style>
- 
-     <div role="navigation">
-@@ -167,8 +193,22 @@
-         </a>
-         <a role="menuitem" id="about-menu" href="/help"
-             class="cr-nav-menu-item">
--          <cr-icon icon="cr:chrome-product"></cr-icon>
--          $i18n{aboutPageTitle}
-+          <!-- roam-157 (was roam-140): the branded About entry is a two-line chip —
-+            the Roamux glyph + "About Roamux" over "v <version>". The native product
-+            icon + single-line title otherwise. Gated by roamuxBrandedAbout. -->
-+          <template is="dom-if" if="[[roamuxBrandedAbout_]]">
-+            <img id="roamuxMenuLogo"
-+                src="chrome://settings/roamux_about/roamux_glyph.svg"
-+                width="20" height="20" alt="" aria-hidden="true">
-+            <div id="roamuxMenuText">
-+              <span id="roamuxMenuTitle">$i18n{aboutPageTitle}</span>
-+              <span id="roamuxMenuVersion">v $i18n{version}</span>
-+            </div>
-+          </template>
-+          <template is="dom-if" if="[[!roamuxBrandedAbout_]]">
-+            <cr-icon icon="cr:chrome-product"></cr-icon>
-+            $i18n{aboutPageTitle}
-+          </template>
-           <cr-ripple></cr-ripple>
-         </a>
-       </cr-menu-selector>
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.css b/chrome/browser/resources/settings/settings_menu/settings_menu.css
+index 6e6a63e..8658201 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.css
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.css
+@@ -103,3 +103,26 @@
+   transition-delay: 0ms;
+   opacity: 0;
+ }
++
++/* roam-157: the branded About entry is a two-line chip (glyph + title +
++   version). Scoped to #about-menu so the shared single-line .cr-nav-menu-item
++   rows keep their height/alignment. */
++#about-menu #roamuxMenuLogo {
++  flex-shrink: 0;
++  margin-inline-end: 20px;
++}
++#about-menu #roamuxMenuText {
++  display: flex;
++  flex-direction: column;
++  justify-content: center;
++  line-height: 1.35;
++}
++#about-menu #roamuxMenuVersion {
++  color: var(--cr-secondary-text-color);
++  font-size: 11px;
++  font-weight: 400;
++}
++/* roam-167: keep version text legible when the About entry is selected. */
++#about-menu[selected] #roamuxMenuVersion {
++  color: inherit;
++}
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+index a2dd519..a339ce9 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+@@ -157,8 +157,20 @@ export function getHtml(this: SettingsMenuElement) {
+       <cr-ripple></cr-ripple>
+     </a>
+     <a role="menuitem" id="about-menu" href="/help" class="cr-nav-menu-item">
+-      <cr-icon icon="cr:chrome-product"></cr-icon>
+-      <span class="menu-label">$i18n{aboutPageTitle}</span>
++      <!-- roam-157 (was roam-140): the branded About entry is a two-line chip —
++        the Roamux glyph + "About Roamux" over "v <version>". -->
++      ${this.roamuxBrandedAbout_ ? html`
++        <img id="roamuxMenuLogo"
++            src="chrome://settings/roamux_about/roamux_glyph.svg"
++            width="20" height="20" alt="" aria-hidden="true">
++        <div id="roamuxMenuText">
++          <span id="roamuxMenuTitle">$i18n{aboutPageTitle}</span>
++          <span id="roamuxMenuVersion">v $i18n{version}</span>
++        </div>
++      ` : html`
++        <cr-icon icon="cr:chrome-product"></cr-icon>
++        <span class="menu-label">$i18n{aboutPageTitle}</span>
++      `}
+       <cr-ripple></cr-ripple>
+     </a>
+   </cr-menu-selector>
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
-index eb319ae..bc1b6d0 100644
+index 3d6f848..5450f6d 100644
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.ts
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
-@@ -76,12 +76,19 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
-           return loadTimeData.getBoolean('enableYourSavedInfoSettingsPage');
-         },
-       },
-+
+@@ -68,6 +68,8 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
+       pageVisibility_: {type: Object},
+ 
+       showAiPage_: {type: Boolean},
 +      // roam-140: gates the Roamux logo + version chip on the About nav entry.
-+      roamuxBrandedAbout_: {
-+        type: Boolean,
-+        value: () => loadTimeData.getBoolean('roamuxBrandedAbout'),
-+      },
++      roamuxBrandedAbout_: {type: Boolean},
      };
    }
  
-   declare private pageVisibility_?: PageVisibility;
-   declare private showAiPage_: boolean;
-   declare private enableYourSavedInfoSettingsPage_: boolean;
-+  declare private roamuxBrandedAbout_: boolean;
-   private metricsBrowserProxy_: MetricsBrowserProxy =
-       MetricsBrowserProxyImpl.getInstance();
+@@ -76,6 +78,8 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
+       loadTimeData.getString('settingsRefresh2026') !== '';
+   protected accessor pageVisibility_: PageVisibility|undefined = pageVisibility;
+   private accessor showAiPage_: boolean = loadTimeData.getBoolean('showAiPage');
++  protected accessor roamuxBrandedAbout_: boolean =
++      loadTimeData.getBoolean('roamuxBrandedAbout');
+   private pathToActionMap_: Map<string, string>;
  
+   private metricsBrowserProxy_: MetricsBrowserProxy =
