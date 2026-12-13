@@ -32,20 +32,21 @@
 #   roamux-tab-group-header-double-click-all (roam-322), roamux-tab-strip-position, roamux-tab-strip-toggle-shortcut, roamux-tab-visit-nav.
 #   kRoamuxSchemeAlias deliberately has no row (unchanged by roam-340).
 diff --git a/chrome/browser/about_flags.cc b/chrome/browser/about_flags.cc
+index 5a80584..b4c8ebe 100644
 --- a/chrome/browser/about_flags.cc
 +++ b/chrome/browser/about_flags.cc
 @@ -7,6 +7,9 @@
  
  #include "chrome/browser/about_flags.h"
  
-+#include "roamux/common/roamux_switches.h"
 +#include "roamux/common/roamux_features.h"
++#include "roamux/common/roamux_switches.h"
 +
  #include <iterator>
  #include <map>
  #include <memory>
-@@ -4740,6 +4743,130 @@ const FeatureEntry::FeatureVariation kGestureUserEducationVariations[] = {
- //
+@@ -5361,6 +5364,130 @@ constexpr char kEnterpriseIsolatedModeInternalName[] =
+ 
  // When adding a new choice, add it to the end of the list.
  const FeatureEntry kFeatureEntries[] = {
 +    // Roamux (roam-266): the E5 Brave-style profiles feature, graduated to
@@ -175,7 +176,7 @@ diff --git a/chrome/browser/about_flags.cc b/chrome/browser/about_flags.cc
  // Include generated flags for flag unexpiry; see //docs/flag_expiry.md and
  // //tools/flags/generate_unexpire_flags.py.
  #include "build/chromeos_buildflags.h"
-@@ -13376,6 +13503,12 @@ void GetStorage(Profile* profile, GetStorageCallback callback) {
+@@ -14549,6 +14676,12 @@ void GetStorage(Profile* profile, GetStorageCallback callback) {
  bool ShouldSkipConditionalFeatureEntry(const flags_ui::FlagsStorage* storage,
                                         const FeatureEntry& entry) {
    version_info::Channel channel = chrome::GetChannel();
@@ -189,11 +190,12 @@ diff --git a/chrome/browser/about_flags.cc b/chrome/browser/about_flags.cc
    // enable-ui-devtools is only available on for non Stable channels.
    if (std::string_view(ui_devtools::switches::kEnableUiDevTools) ==
 diff --git a/chrome/browser/flag-metadata.json b/chrome/browser/flag-metadata.json
+index e8ed4ad..8fab135 100644
 --- a/chrome/browser/flag-metadata.json
 +++ b/chrome/browser/flag-metadata.json
-@@ -8395,6 +8395,71 @@
-     "owners": [ "eleanorlee@google.com", "lazzzis@google.com", "twellington@chromium.org" ],
-     "expiry_milestone": 150
+@@ -8861,6 +8861,71 @@
+     "owners": ["//chrome/browser/ai/OWNERS", "builtin-ai-team@google.com"],
+     "expiry_milestone": 160
    },
 +  {
 +    "name": "roamux-bookmark-subfolder-groups",
@@ -261,13 +263,14 @@ diff --git a/chrome/browser/flag-metadata.json b/chrome/browser/flag-metadata.js
 +    "expiry_milestone": -1
 +  },
    {
-     "name": "robust-window-management-experimental",
-     "owners": [ "aishwaryarj@google.com", "rathomas@google.com", "clank-large-form-factors@google.com" ],
+     "name": "root-scrollbar-follows-browser-theme",
+     "owners": [
 diff --git a/chrome/browser/flag-never-expire-list.json b/chrome/browser/flag-never-expire-list.json
+index c1f5091..7c40989 100644
 --- a/chrome/browser/flag-never-expire-list.json
 +++ b/chrome/browser/flag-never-expire-list.json
-@@ -115,6 +115,19 @@
-   "related-website-sets-permission-grants",
+@@ -112,6 +112,19 @@
+   "record-web-app-debug-info",
    "release-notes-notification-all-channels",
    "release-notes-notification-always-eligible",
 +  "roamux-bookmark-subfolder-groups",

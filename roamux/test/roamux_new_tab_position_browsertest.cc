@@ -69,14 +69,12 @@ using ::tab_groups::TabGroupId;
 
 class NewTabPositionTestBase : public test::RoamuxBrowserTest {
  protected:
-  NewTabPositionTestBase(bool roamux_feature_on, bool upstream_feature_on) {
-    std::vector<base::test::FeatureRef> enabled;
-    std::vector<base::test::FeatureRef> disabled;
-    (roamux_feature_on ? enabled : disabled)
-        .push_back(features::kNewTabPosition);
-    (upstream_feature_on ? enabled : disabled)
-        .push_back(::features::kNewTabAddsToActiveGroup);
-    features_.InitWithFeatures(enabled, disabled);
+  explicit NewTabPositionTestBase(bool roamux_feature_on) {
+    if (roamux_feature_on) {
+      features_.InitAndEnableFeature(features::kNewTabPosition);
+    } else {
+      features_.InitAndDisableFeature(features::kNewTabPosition);
+    }
   }
 
   TabStripModel* model() { return browser()->tab_strip_model(); }
@@ -154,22 +152,13 @@ class NewTabPositionTestBase : public test::RoamuxBrowserTest {
 class RoamuxNewTabPositionTest : public NewTabPositionTestBase {
  public:
   RoamuxNewTabPositionTest()
-      : NewTabPositionTestBase(/*roamux_feature_on=*/true,
-                               /*upstream_feature_on=*/true) {}
+      : NewTabPositionTestBase(/*roamux_feature_on=*/true) {}
 };
 
 class RoamuxNewTabPositionFlagOffTest : public NewTabPositionTestBase {
  public:
   RoamuxNewTabPositionFlagOffTest()
-      : NewTabPositionTestBase(/*roamux_feature_on=*/false,
-                               /*upstream_feature_on=*/true) {}
-};
-
-class RoamuxNewTabPositionUpstreamOffTest : public NewTabPositionTestBase {
- public:
-  RoamuxNewTabPositionUpstreamOffTest()
-      : NewTabPositionTestBase(/*roamux_feature_on=*/true,
-                               /*upstream_feature_on=*/false) {}
+      : NewTabPositionTestBase(/*roamux_feature_on=*/false) {}
 };
 
 // ---- the two unpinned sentinels -------------------------------------------
@@ -679,37 +668,15 @@ IN_PROC_BROWSER_TEST_F(
 
 // ---- flag precedence --------------------------------------------------------
 
-// kNewTabPosition OFF: the pref is never read; the stock patch-0067 path.
+// kNewTabPosition OFF: the pref is never read; falls through to upstream M159
+// stock (end of strip, ungrouped — upstream removed kNewTabAddsToActiveGroup).
 IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionFlagOffTest, PrefIgnoredStockPath) {
-  const TabGroupId group = SetUpT4();
-  SetMode(NewTabPosition::kAfterActiveTab);
-  model()->ActivateTabAt(1);
-  content::WebContents* n = NewTabViaCommand();
-  ASSERT_EQ(5, model()->count());
-  ExpectPlacement(n, 3, group);
-}
-
-// end_of_active_group keeps honouring an explicit upstream opt-out.
-IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionUpstreamOffTest,
-                       EndOfActiveGroupHonoursUpstreamOptOut) {
   SetUpT4();
-  SetMode(NewTabPosition::kEndOfActiveGroup);
+  SetMode(NewTabPosition::kAfterActiveTab);
   model()->ActivateTabAt(1);
   content::WebContents* n = NewTabViaCommand();
   ASSERT_EQ(5, model()->count());
   ExpectPlacement(n, 4, std::nullopt);
-}
-
-// after_active_tab ignores the upstream flag: an adjacent in-group tab cannot
-// be ungrouped.
-IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionUpstreamOffTest,
-                       AfterActiveTabIgnoresUpstreamOptOut) {
-  const TabGroupId group = SetUpT4();
-  SetMode(NewTabPosition::kAfterActiveTab);
-  model()->ActivateTabAt(1);
-  content::WebContents* n = NewTabViaCommand();
-  ASSERT_EQ(5, model()->count());
-  ExpectPlacement(n, 2, group);
 }
 
 // ---- the NewTabTypes gate ---------------------------------------------------
@@ -724,14 +691,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionTest, NewTabButtonRouteHonoursMode) {
 }
 
 // kNoUserAction (the last-grouped-tab-close safety tab, web-app reparenting)
-// stays on the stock path even with the feature on.
+// stays on the upstream M159 stock path (end of strip) even with the flag on.
 IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionTest, NoUserActionRouteStaysStock) {
-  const TabGroupId group = SetUpT4();
+  SetUpT4();
   SetMode(NewTabPosition::kAfterActiveTab);
   model()->ActivateTabAt(1);
   content::WebContents* n = NewTabViaType(NewTabTypes::kNoUserAction);
   ASSERT_EQ(5, model()->count());
-  ExpectPlacement(n, 3, group);
+  ExpectPlacement(n, 4, std::nullopt);
 }
 
 // ---- accepted affected consumers (frozen analysis, risk 7) ------------------
@@ -849,9 +816,7 @@ class RoamuxNewTabPositionVerticalScrollTest : public test::RoamuxBrowserTest {
  public:
   RoamuxNewTabPositionVerticalScrollTest() {
     features_.InitWithFeatures(
-        {features::kNewTabPosition, ::features::kNewTabAddsToActiveGroup,
-         features::kTabStripPosition},
-        {});
+        {features::kNewTabPosition, features::kTabStripPosition}, {});
   }
 
  protected:

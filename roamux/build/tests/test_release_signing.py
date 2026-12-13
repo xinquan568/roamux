@@ -100,6 +100,10 @@ def _make_chromium_base(config_mod):
             return False
 
         @property
+        def use_static_angle(self):
+            return False
+
+        @property
         def app_product(self):
             return "Chromium"
 
@@ -158,13 +162,18 @@ def _make_renamed_bundle(root):
     helpers.mkdir(parents=True)
     libs.mkdir(parents=True)
     for h in ("Chromium Helper.app", "Chromium Helper (Renderer).app",
-              "Chromium Helper (GPU).app", "Chromium Helper (Alerts).app"):
+              "Chromium Helper (GPU).app", "Chromium Helper (Alerts).app",
+              "Chromium Helper (Aperitif).app",
+              "Chromium Helper (Aperitif Renderer).app",
+              "Chromium Helper (Aperitif GPU).app",
+              "Chromium Helper (Aperitif Alerts).app"):
         (helpers / h / "Contents" / "MacOS").mkdir(parents=True)
         _exe(helpers / h / "Contents" / "MacOS" / h[:-len(".app")])
     for f in ("chrome_crashpad_handler", "app_mode_loader",
               "web_app_shortcut_copier"):
         _exe(helpers / f)
-    for lib in ("libEGL.dylib", "libGLESv2.dylib", "libvk_swiftshader.dylib"):
+    for lib in ("libEGL.dylib", "libGLESv2.dylib", "libvk_swiftshader.dylib",
+                "libaperitif.dylib", "libvulkan.dylib"):
         _exe(libs / lib)
     return app
 
