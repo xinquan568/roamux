@@ -40,8 +40,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
 #include "components/split_tabs/split_tab_visual_data.h"
@@ -772,28 +772,27 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionTest,
 
 // ---- vertical strip scroll sanity (verify only — no scroll code is added) ---
 
-// Depth-first collection of the strip's VerticalTabViews. While tabs are only
+// Depth-first collection of the strip's TabViews. While tabs are only
 // ever APPENDED (all unpinned, ungrouped) the children order is the model
 // order, so the i-th collected view is tab i; after a mid-strip insertion the
 // new view is appended to the children list, so post-insertion lookups go
-// through IsActive() instead (FindActiveVerticalTabView).
-void CollectVerticalTabViews(views::View* root,
-                             std::vector<VerticalTabView*>* out) {
-  if (auto* tab_view = views::AsViewClass<VerticalTabView>(root)) {
+// through IsActive() instead (FindActiveTabView).
+void CollectTabViews(views::View* root, std::vector<TabView*>* out) {
+  if (auto* tab_view = views::AsViewClass<TabView>(root)) {
     out->push_back(tab_view);
     return;
   }
   for (views::View* child : root->children()) {
-    CollectVerticalTabViews(child, out);
+    CollectTabViews(child, out);
   }
 }
 
-VerticalTabView* FindActiveVerticalTabView(views::View* root) {
-  if (auto* tab_view = views::AsViewClass<VerticalTabView>(root)) {
+TabView* FindActiveTabView(views::View* root) {
+  if (auto* tab_view = views::AsViewClass<TabView>(root)) {
     return tab_view->IsActive() ? tab_view : nullptr;
   }
   for (views::View* child : root->children()) {
-    if (VerticalTabView* hit = FindActiveVerticalTabView(child)) {
+    if (TabView* hit = FindActiveTabView(child)) {
       return hit;
     }
   }
@@ -834,26 +833,26 @@ class RoamuxNewTabPositionVerticalScrollTest : public test::RoamuxBrowserTest {
     return views::View::ConvertRectToTarget(tab_view, scroll_view->contents(),
                                             tab_view->GetLocalBounds());
   }
-  std::vector<VerticalTabView*> TabViews() {
-    std::vector<VerticalTabView*> views;
-    CollectVerticalTabViews(browser_view(), &views);
+  std::vector<TabView*> TabViews() {
+    std::vector<TabView*> views;
+    CollectTabViews(browser_view(), &views);
     return views;
   }
   // The rows this test measures: the tab views inside the unpinned scroll
   // view's contents.
-  std::vector<VerticalTabView*> UnpinnedRows(views::ScrollView* scroll_view) {
-    std::vector<VerticalTabView*> rows;
-    CollectVerticalTabViews(scroll_view->contents(), &rows);
+  std::vector<TabView*> UnpinnedRows(views::ScrollView* scroll_view) {
+    std::vector<TabView*> rows;
+    CollectTabViews(scroll_view->contents(), &rows);
     return rows;
   }
   // True once every unpinned row is at its preferred height: the predicate
-  // upstream's scroll-into-view waits on (vertical_tab_strip_view.cc), i.e. the
+  // upstream's scroll-into-view waits on (tab_strip_view.cc), i.e. the
   // insert slide of TabCollectionAnimatingLayoutManager has finished. A row
   // still sliding in is 0 to 30 px tall, so reading earlier can make the strip
   // look fuller than it is (roam-307).
   bool UnpinnedRowsSettled(views::ScrollView* scroll_view) {
-    const std::vector<VerticalTabView*> rows = UnpinnedRows(scroll_view);
-    return !rows.empty() && std::ranges::all_of(rows, [](VerticalTabView* v) {
+    const std::vector<TabView*> rows = UnpinnedRows(scroll_view);
+    return !rows.empty() && std::ranges::all_of(rows, [](TabView* v) {
       return v->height() == v->GetPreferredSize().height();
     });
   }
@@ -869,7 +868,7 @@ class RoamuxNewTabPositionVerticalScrollTest : public test::RoamuxBrowserTest {
   // The height every settled unpinned row shares; 0 (with a failure) if they
   // differ, so "N rows of overflow" is measured, not assumed.
   int UniformRowHeight(views::ScrollView* scroll_view) {
-    const std::vector<VerticalTabView*> rows = UnpinnedRows(scroll_view);
+    const std::vector<TabView*> rows = UnpinnedRows(scroll_view);
     if (rows.empty()) {
       ADD_FAILURE() << "no unpinned rows";
       return 0;
@@ -895,11 +894,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionVerticalScrollTest,
   PrefService* const prefs = browser()->profile()->GetPrefs();
   SetTabStripPlacement(prefs, TabStripPlacement::kLeft);
   Layout();
-  auto* strip = views::AsViewClass<VerticalTabStripView>(
-      FindViewByClassName(browser_view(), "VerticalTabStripView"));
+  auto* strip = views::AsViewClass<TabStripView>(
+      FindViewByClassName(browser_view(), "TabStripView"));
   ASSERT_NE(nullptr, strip);
   views::ScrollView* const scroll_view =
-      strip->unpinned_tabs_scroll_view_for_testing();
+      strip->GetUnpinnedTabsScrollViewForTesting();
   ASSERT_NE(nullptr, scroll_view);
 
   // Overflow the unpinned scroll view by at least three rows, however tall
@@ -925,7 +924,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionVerticalScrollTest,
   }
   model->ActivateTabAt(0);
   ASSERT_NO_FATAL_FAILURE(Settle(scroll_view));
-  const std::vector<VerticalTabView*> views = TabViews();
+  const std::vector<TabView*> views = TabViews();
   ASSERT_EQ(static_cast<size_t>(model->count()), views.size());
   const gfx::Rect viewport = scroll_view->GetVisibleRect();
   ASSERT_LT(viewport.height(), scroll_view->contents()->bounds().height())
@@ -953,8 +952,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionVerticalScrollTest,
   ASSERT_EQ(last_visible + 1, model->active_index());
   ASSERT_NO_FATAL_FAILURE(Settle(scroll_view));
   ASSERT_EQ(static_cast<size_t>(model->count()), TabViews().size());
-  VerticalTabView* const new_tab_view =
-      FindActiveVerticalTabView(browser_view());
+  TabView* const new_tab_view = FindActiveTabView(browser_view());
   ASSERT_NE(nullptr, new_tab_view);
   EXPECT_NE(new_tab_view, views[last_visible]);
   EXPECT_TRUE(scroll_view->GetVisibleRect().Contains(

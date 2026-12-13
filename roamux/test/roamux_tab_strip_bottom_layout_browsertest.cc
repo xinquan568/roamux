@@ -133,8 +133,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripBottomLayoutFlagOffTest,
 class RoamuxTabStripCoexistenceTest : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxTabStripCoexistenceTest() {
-    features_.InitWithFeatures(
-        {features::kTabStripPosition, ::tabs::kVerticalTabs}, {});
+    features_.InitWithFeatures({features::kTabStripPosition}, {});
   }
 
  protected:

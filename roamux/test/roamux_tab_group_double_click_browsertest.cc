@@ -32,9 +32,9 @@
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_group_header_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_group_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "components/prefs/pref_service.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_id.h"
@@ -83,8 +83,7 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
   RoamuxTabGroupDoubleClickTestBase(bool vertical, bool feature_on)
       : vertical_(vertical) {
     std::vector<base::test::FeatureRef> on = {
-        features::kTabStripPosition, ::tabs::kVerticalTabs,
-        ::features::kTabGroupsCollapseFreezing};
+        features::kTabStripPosition, ::features::kTabGroupsCollapseFreezing};
     std::vector<base::test::FeatureRef> off;
     (feature_on ? on : off).push_back(features::kTabGroupHeaderDoubleClickAll);
     features_.InitWithFeatures(on, off);
@@ -130,17 +129,17 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
     return strip && strip->GetVisible();
   }
 
-  VerticalTabGroupView* VerticalGroupView(const TabGroupId& id) {
-    return FindDescendant<VerticalTabGroupView>(
+  TabGroupView* VerticalGroupView(const TabGroupId& id) {
+    return FindDescendant<TabGroupView>(
         view()->vertical_tab_strip_region_view_for_testing(),
-        [&](VerticalTabGroupView* g) {
+        [&](TabGroupView* g) {
           return g->IsValid() && g->GetTabGroup().id() == id;
         });
   }
 
   views::View* HeaderView(const TabGroupId& id) {
     if (vertical_) {
-      VerticalTabGroupView* g = VerticalGroupView(id);
+      TabGroupView* g = VerticalGroupView(id);
       return g ? static_cast<views::View*>(g->group_header()) : nullptr;
     }
     TabStrip* strip = view()->horizontal_tab_strip_for_testing();
@@ -414,7 +413,7 @@ IN_PROC_BROWSER_TEST_P(RoamuxTabGroupDoubleClickTest,
     int held = 0;
     int total = 0;
     std::function<void(views::View*)> walk = [&](views::View* v) {
-      if (auto* t = views::AsViewClass<VerticalTabView>(v)) {
+      if (auto* t = views::AsViewClass<TabView>(v)) {
         ++total;
         held += t->HasFreezingVote() ? 1 : 0;
       }

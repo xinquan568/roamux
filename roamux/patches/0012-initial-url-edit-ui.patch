@@ -23,7 +23,7 @@ index 99a8ccd..7d728f4 100644
        GetAppropriateSessionServiceIfExisting(browser);
    if (session_service) {
 diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
-index e06dece..9085275 100644
+index 34979b4..fcbec10 100644
 --- a/chrome/browser/ui/tabs/BUILD.gn
 +++ b/chrome/browser/ui/tabs/BUILD.gn
 @@ -171,6 +171,12 @@ if (!is_android) {
@@ -40,7 +40,7 @@ index e06dece..9085275 100644
  
      deps = [
 diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
-index c776024..7ed8939 100644
+index 4ab80e7..7d92321 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
 @@ -40,6 +40,7 @@
@@ -50,8 +50,8 @@ index c776024..7ed8939 100644
 +#include "roamux/browser/ui/tabs/initial_url_menu.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "roamux/browser/ui/tabs/tab_strip_position_menu.h"
- #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
-@@ -682,6 +683,10 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+ #include "roamux/common/roamux_features.h"
+@@ -686,6 +687,10 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
    }
  #endif
  

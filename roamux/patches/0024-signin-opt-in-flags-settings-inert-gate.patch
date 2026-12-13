@@ -28,7 +28,7 @@ diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.h
 index 5bb1d78..738a374 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-@@ -191,6 +191,14 @@ export function getHtml(this: SettingsAppearancePageElement) {
+@@ -189,6 +189,14 @@ export function getHtml(this: SettingsAppearancePageElement) {
        </div>
      ` : ''}
  

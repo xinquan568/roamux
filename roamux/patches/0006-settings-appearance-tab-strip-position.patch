@@ -17,7 +17,7 @@ diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.h
 index 8755288..ac26d9a 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-@@ -160,33 +160,69 @@ export function getHtml(this: SettingsAppearancePageElement) {
+@@ -160,33 +160,67 @@ export function getHtml(this: SettingsAppearancePageElement) {
  </if>
  
  
@@ -53,12 +53,10 @@ index 8755288..ac26d9a 100644
 +           placements, re-homing the upstream vertical-tabs sub-settings. -->
 +      <div class="list-frame indented-toggles"
 +          ?hidden="${!this.showRoamuxVerticalSubToggles_()}">
-+        ${this.showVerticalTabsExpandOnHoverSetting_() ? html`
-+          <settings-toggle-button id="roamuxExpandOnHover"
-+              pref-key="vertical_tabs.expand_on_hover"
-+              label="$i18n{showVerticalTabsExpandOnHover}">
-+          </settings-toggle-button>
-+        ` : ''}
++        <settings-toggle-button id="roamuxExpandOnHover"
++            pref-key="vertical_tabs.expand_on_hover"
++            label="$i18n{showVerticalTabsExpandOnHover}">
++        </settings-toggle-button>
 +        ${this.showEverythingMenuToggle_() ? html`
 +          <settings-toggle-button id="roamuxShowOrganizer"
 +              pref-key="everything_menu.pinned_to_tabstrip"

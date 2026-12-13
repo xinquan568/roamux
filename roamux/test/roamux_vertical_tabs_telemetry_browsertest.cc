@@ -145,14 +145,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalTabsTelemetryTest,
                                 VerticalTabsState::kAllVertical, 1);
 }
 
-// Flag OFF + upstream vertical tabs ON: the overlay degrades to upstream's
-// contract exactly. kVerticalTabs is required here so the capability gate in
-// ProvideCurrentSessionData opens and a sample is actually recorded.
+// Flag OFF: the overlay degrades to upstream's contract exactly (vertical tabs
+// are unconditionally enabled in M159).
 class RoamuxVerticalTabsTelemetryFlagOffTest
     : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxVerticalTabsTelemetryFlagOffTest() {
-    features_.InitWithFeatures(/*enabled=*/{::tabs::kVerticalTabs},
+    features_.InitWithFeatures(/*enabled=*/{},
                                /*disabled=*/{features::kTabStripPosition});
   }
 

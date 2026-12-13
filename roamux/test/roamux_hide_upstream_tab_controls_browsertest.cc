@@ -13,7 +13,6 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
-#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_menu_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
@@ -76,8 +75,7 @@ BrowserTabStripController* ProductionTabStripController(Browser* browser) {
 class RoamuxHideUpstreamMenusTest : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxHideUpstreamMenusTest() {
-    features_.InitWithFeatures(
-        {features::kTabStripPosition, ::tabs::kVerticalTabs}, {});
+    features_.InitWithFeatures({features::kTabStripPosition}, {});
   }
 
  protected:
@@ -128,8 +126,7 @@ class RoamuxHideUpstreamMenusFlagOffTest
     : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxHideUpstreamMenusFlagOffTest() {
-    features_.InitWithFeatures({::tabs::kVerticalTabs},
-                               {features::kTabStripPosition});
+    features_.InitWithFeatures({}, {features::kTabStripPosition});
   }
 
  protected:

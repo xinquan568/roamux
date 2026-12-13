@@ -264,8 +264,7 @@ class RoamuxVerticalStripUpstreamPrecedenceTest
     : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxVerticalStripUpstreamPrecedenceTest() {
-    features_.InitWithFeatures(
-        {features::kTabStripPosition, ::tabs::kVerticalTabs}, {});
+    features_.InitWithFeatures({features::kTabStripPosition}, {});
   }
 
  protected:
@@ -531,8 +530,7 @@ class RoamuxVerticalStripFlagOffIconTest
     : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxVerticalStripFlagOffIconTest() {
-    features_.InitWithFeatures({::tabs::kVerticalTabs},
-                               {features::kTabStripPosition});
+    features_.InitWithFeatures({}, {features::kTabStripPosition});
   }
 
  protected:

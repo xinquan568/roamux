@@ -7,7 +7,6 @@
 #include "base/no_destructor.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/tabs/features.h"
 #include "components/prefs/pref_service.h"
 #include "roamux/common/roamux_features.h"
 #include "roamux/common/tab_strip_placement.h"
@@ -34,9 +33,6 @@ std::map<Browser*, RoamuxTabStripSignalHooks>& Hooks() {
 bool CanToggleTabStrip(BrowserWindowInterface* browser) {
   if (!browser ||
       !base::FeatureList::IsEnabled(features::kTabStripToggleShortcut)) {
-    return false;
-  }
-  if (!tabs::IsVerticalTabsFeatureEnabled()) {
     return false;
   }
   const TabStripPlacement placement =

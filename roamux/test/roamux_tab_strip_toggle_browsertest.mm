@@ -27,7 +27,7 @@
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
@@ -69,9 +69,7 @@ class RoamuxTabStripToggleTest : public test::RoamuxBrowserTest {
  public:
   RoamuxTabStripToggleTest() {
     features_.InitWithFeatures(
-        {features::kTabStripToggleShortcut, features::kTabStripPosition,
-         ::tabs::kVerticalTabs, ::tabs::kVerticalTabsExpandOnHover},
-        {});
+        {features::kTabStripToggleShortcut, features::kTabStripPosition}, {});
   }
 
  protected:
@@ -332,14 +330,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   EXPECT_TRUE(StaysOpen());
 }
 
-// roam-306: depth-first lookup of the strip's ACTIVE VerticalTabView (the
+// roam-306: depth-first lookup of the strip's ACTIVE TabView (the
 // view the pin's pane focus lands on).
-VerticalTabView* FindActiveVerticalTabView(views::View* root) {
-  if (auto* tab_view = views::AsViewClass<VerticalTabView>(root)) {
+TabView* FindActiveTabView(views::View* root) {
+  if (auto* tab_view = views::AsViewClass<TabView>(root)) {
     return tab_view->IsActive() ? tab_view : nullptr;
   }
   for (views::View* child : root->children()) {
-    if (VerticalTabView* hit = FindActiveVerticalTabView(child)) {
+    if (TabView* hit = FindActiveTabView(child)) {
       return hit;
     }
   }
@@ -348,14 +346,14 @@ VerticalTabView* FindActiveVerticalTabView(views::View* root) {
 
 // roam-306: closing a window whose keyboard focus rests on a vertical tab
 // view. Closing detaches the tabs: TabCollectionNode::RemoveChild destroys
-// each tab's collection node (VerticalTabView::ResetCollectionNode nulls the
+// each tab's collection node (TabView::ResetCollectionNode nulls the
 // view's pointer) and hands the still-alive view to the animating layout
 // manager, which makes it unfocusable; FocusManager::AdvanceFocusIfNecessary
 // then moves focus off it ONLY if the widget is active. On an INACTIVE
 // window focus stays on the node-less view until Widget::CloseWithReason
 // clears the focus manager, which blurs it with nothing focused —
-// VerticalTabView::OnBlur -> UpdateHoverCard -> CHECK(collection_node_)
-// (upstream vertical_tab_view.cc; patch 0074 guards the focus callbacks).
+// upstream M159 now guards TabView::OnBlur/OnFocus (retiring patch 0074);
+// this regression case stays as a pin-drift sentinel.
 // macOS stores and clears the focused view when a window loses key status,
 // so focus is established AFTER the window has gone inactive.
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
@@ -365,7 +363,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   views::Widget* widget = test_view()->GetWidget();
   browser()->window()->Activate();
   ASSERT_TRUE(base::test::RunUntil([&]() { return !widget->IsActive(); }));
-  VerticalTabView* tab_view = FindActiveVerticalTabView(region_view());
+  TabView* tab_view = FindActiveTabView(region_view());
   ASSERT_TRUE(tab_view);
   tab_view->RequestFocus();
   views::FocusManager* focus_manager = test_view()->GetFocusManager();
@@ -387,7 +385,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   views::Widget* widget = test_view()->GetWidget();
   test_browser_->window()->Activate();
   ASSERT_TRUE(base::test::RunUntil([&]() { return widget->IsActive(); }));
-  VerticalTabView* tab_view = FindActiveVerticalTabView(region_view());
+  TabView* tab_view = FindActiveTabView(region_view());
   ASSERT_TRUE(tab_view);
   tab_view->RequestFocus();
   ASSERT_EQ(test_view()->GetFocusManager()->GetFocusedView(), tab_view);
@@ -479,9 +477,7 @@ class RoamuxTabStripToggleTopPlacementTest : public test::RoamuxBrowserTest {
  public:
   RoamuxTabStripToggleTopPlacementTest() {
     features_.InitWithFeatures(
-        {features::kTabStripToggleShortcut, features::kTabStripPosition,
-         ::tabs::kVerticalTabs, ::tabs::kVerticalTabsExpandOnHover},
-        {});
+        {features::kTabStripToggleShortcut, features::kTabStripPosition}, {});
   }
 
  protected:
@@ -533,10 +529,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, DefaultChordPassesAudit) {
 class RoamuxTabStripToggleFlagOffTest : public test::RoamuxBrowserTest {
  public:
   RoamuxTabStripToggleFlagOffTest() {
-    features_.InitWithFeatures(
-        {features::kTabStripPosition, ::tabs::kVerticalTabs,
-         ::tabs::kVerticalTabsExpandOnHover},
-        {features::kTabStripToggleShortcut});
+    features_.InitWithFeatures({features::kTabStripPosition},
+                               {features::kTabStripToggleShortcut});
   }
 
  protected:
