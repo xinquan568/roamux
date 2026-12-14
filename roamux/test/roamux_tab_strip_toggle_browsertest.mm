@@ -447,10 +447,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, FullscreenEntryUnpins) {
   // D9: entering fullscreen resets the transient pin (locks dropped); the
   // hover overlay closes. (Fullscreen browser tests need a live display on
   // the tier-2 builder — the standing RoamuxFrameMatrixTest constraint.)
+  // Re-park the cursor and use ToggleFullscreenModeAndWait so macOS Spaces
+  // transitions settle cleanly under parallel browsertest shards.
+  CGWarpMouseCursorPosition(CGPointMake(4000, 4000));
   test_view()->GetFocusManager()->ClearFocus();
-  chrome::ToggleFullscreenMode(test_browser());
+  ui_test_utils::ToggleFullscreenModeAndWait(test_browser());
   ASSERT_TRUE(base::test::RunUntil([&]() { return !IsPeekOpen(); }));
-  chrome::ToggleFullscreenMode(test_browser());
+  ui_test_utils::ToggleFullscreenModeAndWait(test_browser());
   // The command still works after leaving fullscreen.
   ASSERT_TRUE(base::test::RunUntil([&]() {
     return chrome::BrowserCommandController::From(test_browser())->IsCommandEnabled(

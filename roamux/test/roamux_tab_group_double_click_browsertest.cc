@@ -49,6 +49,7 @@
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/views/view.h"
+#include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
@@ -292,8 +293,20 @@ IN_PROC_BROWSER_TEST_P(RoamuxTabGroupDoubleClickTest,
   const base::TimeTicks t = base::TimeTicks::Now();
   Click(a_, t);
   Press(a_, t + base::Milliseconds(150), ui::EF_IS_DOUBLE_CLICK);
+  // In M159 vertical mode, ContinueDrag can detach group A out of this window's
+  // strip when the real OS cursor is outside the window (e.g. parked by a
+  // parallel shard). Track the header view so the release never dereferences
+  // null.
+  views::ViewTracker header_tracker(HeaderView(a_));
   Drag(a_, t + base::Milliseconds(170));
-  Release(a_, t + base::Milliseconds(190), ui::EF_IS_DOUBLE_CLICK);
+  if (views::View* header =
+          HeaderView(a_) ? HeaderView(a_) : header_tracker.view()) {
+    ui::MouseEvent release(ui::EventType::kMouseReleased, gfx::Point(4, 4),
+                           gfx::Point(4, 4), t + base::Milliseconds(190),
+                           ui::EF_LEFT_MOUSE_BUTTON | ui::EF_IS_DOUBLE_CLICK,
+                           ui::EF_LEFT_MOUSE_BUTTON);
+    header->OnMouseReleased(release);
+  }
   Settle();
   EXPECT_FALSE(Collapsed(b_)) << "no bulk pass after a drag";
   EXPECT_FALSE(Collapsed(c_)) << "no bulk pass after a drag";
