@@ -30,15 +30,17 @@ namespace {
 
 // Region-view attach registry: the patched region-view ctor/dtor land here;
 // the features-owned glue registers per browser.
-std::map<Browser*, TabStripPinControllerViews*>& GlueRegistry() {
-  static base::NoDestructor<std::map<Browser*, TabStripPinControllerViews*>>
+std::map<BrowserWindowInterface*, TabStripPinControllerViews*>& GlueRegistry() {
+  static base::NoDestructor<
+      std::map<BrowserWindowInterface*, TabStripPinControllerViews*>>
       registry;
   return *registry;
 }
 
 }  // namespace
 
-TabStripPinControllerViews::TabStripPinControllerViews(Browser* browser)
+TabStripPinControllerViews::TabStripPinControllerViews(
+    BrowserWindowInterface* browser)
     : browser_(browser), core_(this) {
   GlueRegistry()[browser_] = this;
   tabs_toggle::SetToggleHandler(
@@ -60,7 +62,7 @@ TabStripPinControllerViews::TabStripPinControllerViews(Browser* browser)
       },
       base::Unretained(this));
   tabs_toggle::SetSignalHooks(browser_, std::move(hooks));
-  pref_registrar_.Init(browser_->profile()->GetPrefs());
+  pref_registrar_.Init(browser_->GetProfile()->GetPrefs());
   pref_registrar_.Add(
       prefs::kTabStripPosition,
       base::BindRepeating(
@@ -71,7 +73,7 @@ TabStripPinControllerViews::TabStripPinControllerViews(Browser* browser)
       base::BindRepeating(
           &TabStripPinControllerViews::OnModeRelevantPrefChanged,
           base::Unretained(this)));
-  browser_->tab_strip_model()->AddObserver(this);
+  browser_->GetTabStripModel()->AddObserver(this);
   // Fullscreen observation starts lazily at first pin: during
   // BrowserWindowFeatures::Init the exclusive-access manager does not exist
   // yet, and the D9 fullscreen reset only matters while pinned.
@@ -171,7 +173,7 @@ void TabStripPinControllerViews::ForceCollapseNow() {
   // visual collapse through the hover model itself. Here: restore focus to
   // the page so the strip does not hold it open via focus.
   if (content::WebContents* contents =
-          browser_->tab_strip_model()->GetActiveWebContents()) {
+          browser_->GetTabStripModel()->GetActiveWebContents()) {
     contents->Focus();
   }
 }
@@ -232,10 +234,14 @@ void TabStripPinControllerViews::InstallPinnedHandlers() {
   // key/mouse event runs them pre/post target (root-view handlers do not see
   // views key dispatch on mac).
   region_view_->AddPreTargetHandler(this);
-  if (!fullscreen_observation_.IsObserving()) {
-    fullscreen_observation_.Observe(browser_->GetFeatures()
-                                        .exclusive_access_manager()
-                                        ->fullscreen_controller());
+  if (!fullscreen_subscription_) {
+    if (auto* eam = ExclusiveAccessManager::From(browser_)) {
+      fullscreen_subscription_ =
+          eam->fullscreen_controller()->RegisterOnFullscreenStateChanged(
+              base::BindRepeating(
+                  &TabStripPinControllerViews::OnFullscreenStateChanged,
+                  base::Unretained(this)));
+    }
   }
   views::FocusManager* focus_manager = region_view_->GetFocusManager();
   if (focus_manager) {
@@ -258,7 +264,7 @@ void TabStripPinControllerViews::RemovePinnedHandlers() {
           ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE), this);
     }
   }
-  fullscreen_observation_.Reset();
+  fullscreen_subscription_ = {};
   pinned_handlers_installed_ = false;
 }
 
@@ -317,15 +323,17 @@ void TabStripPinControllerViews::OnToggleCommand() {
   if (!tabs_toggle::CanToggleTabStrip(browser_) || !region_view_) {
     return;
   }
-  const bool hover_on = browser_->profile()->GetPrefs()->GetBoolean(
+  const bool hover_on = browser_->GetProfile()->GetPrefs()->GetBoolean(
       ::prefs::kVerticalTabsExpandOnHoverEnabled);
   core_.OnShortcut(hover_on ? TabStripPinController::Mode::kPinPeek
                             : TabStripPinController::Mode::kPlainToggle);
 }
 
 void TabStripPinControllerViews::UpdateCommandEnablement() {
-  browser_->command_controller()->UpdateCommandEnabled(
-      IDC_ROAMUX_TOGGLE_TAB_STRIP, tabs_toggle::CanToggleTabStrip(browser_));
+  if (auto* cc = chrome::BrowserCommandController::From(browser_)) {
+    cc->UpdateCommandEnabled(IDC_ROAMUX_TOGGLE_TAB_STRIP,
+                             tabs_toggle::CanToggleTabStrip(browser_));
+  }
 }
 
 void TabStripPinControllerViews::OnModeRelevantPrefChanged() {

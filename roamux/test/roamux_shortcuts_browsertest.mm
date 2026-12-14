@@ -89,7 +89,7 @@ class RoamuxShortcutsTest : public roamux::test::RoamuxBrowserTest {
   }
 
  protected:
-  PrefService* prefs() { return browser()->profile()->GetPrefs(); }
+  PrefService* prefs() { return browser()->GetProfile()->GetPrefs(); }
 
   std::string Rebind(bool cmd,
                      bool shift,

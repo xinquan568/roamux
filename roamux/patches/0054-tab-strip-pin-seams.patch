@@ -10,7 +10,7 @@ index acae98c..18dfce7 100644
  #include "chrome/browser/ui/toasts/toast_features.h"
  #include "chrome/browser/ui/toasts/toast_service.h"
  #include "chrome/browser/ui/toolbar/avatar_toolbar_iph_controller.h"
-@@ -641,6 +642,15 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
+@@ -641,6 +642,14 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
                  browser_->GetSessionID(), restored_state_collapsed,
                  restored_state_uncollapsed_width);
  
@@ -19,8 +19,7 @@ index acae98c..18dfce7 100644
 +    if (base::FeatureList::IsEnabled(
 +            roamux::features::kTabStripToggleShortcut)) {
 +      roamux_tab_strip_pin_controller_ =
-+          std::make_unique<roamux::TabStripPinControllerViews>(
-+              browser->GetBrowserForMigrationOnly());
++          std::make_unique<roamux::TabStripPinControllerViews>(browser);
 +    }
 +
      // This relies on the vertical tab strip state controller.
@@ -119,7 +118,7 @@ index 6aab264..5fa6538 100644
 +                // Roamux (roam-214): a strip-owned control completed an
 +                // activation — a D3 completion.
 +                roamux::OnVerticalTabStripUserActivation(
-+                    self->browser_view_->browser());
++                    self->browser_view()->browser());
 +                self->RecordNewTabButtonPressed();
 +              },
                base::Unretained(this))));
@@ -133,7 +132,7 @@ index 6aab264..5fa6538 100644
  }
  
  VerticalTabStripRegionView::~VerticalTabStripRegionView() {
-+  roamux::OnVerticalTabStripRegionViewDestroyed(browser_view_->browser(), this);
++  roamux::OnVerticalTabStripRegionViewDestroyed(browser_view()->browser(), this);
    for (const auto& lock : hover_locks_) {
      lock->ClearRegionViewOnDestruction();
    }

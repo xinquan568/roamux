@@ -78,7 +78,7 @@ class NewTabPositionTestBase : public test::RoamuxBrowserTest {
   }
 
   TabStripModel* model() { return browser()->tab_strip_model(); }
-  PrefService* prefs() { return browser()->profile()->GetPrefs(); }
+  PrefService* prefs() { return browser()->GetProfile()->GetPrefs(); }
   void SetMode(NewTabPosition mode) { SetNewTabPosition(prefs(), mode); }
 
   void AddTabs(int count) {
@@ -172,7 +172,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionDefaultTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionDefaultTest,
                        PrefDefaultsToEndOfActiveGroup) {
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   EXPECT_EQ(1, prefs->GetInteger(prefs::kNewTabPosition));
   EXPECT_EQ(NewTabPosition::kEndOfActiveGroup, GetNewTabPosition(prefs));
 }
@@ -891,7 +891,7 @@ class RoamuxNewTabPositionVerticalScrollTest : public test::RoamuxBrowserTest {
 IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionVerticalScrollTest,
                        NewTabAfterActiveIsFullyVisible) {
   TabStripModel* const model = browser()->tab_strip_model();
-  PrefService* const prefs = browser()->profile()->GetPrefs();
+  PrefService* const prefs = browser()->GetProfile()->GetPrefs();
   SetTabStripPlacement(prefs, TabStripPlacement::kLeft);
   Layout();
   auto* strip = views::AsViewClass<TabStripView>(

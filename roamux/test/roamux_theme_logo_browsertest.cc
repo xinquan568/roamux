@@ -89,7 +89,7 @@ class RoamuxThemeLogoBrowserTest : public roamux::test::RoamuxBrowserTest {
   // Serves one chrome://theme path through the real handler and decodes the
   // returned PNG. An empty bitmap means "served nothing/undecodable".
   SkBitmap ServeThemePng(const std::string& path) {
-    ThemeSource source(browser()->profile());
+    ThemeSource source(browser()->GetProfile());
     scoped_refptr<base::RefCountedMemory> bytes;
     base::RunLoop loop;
     source.StartDataRequest(

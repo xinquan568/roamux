@@ -69,7 +69,7 @@ class RoamuxStripAnimationReentrancyTest
 
   // Vertical placement (left) so the vertical strip exists and displays.
   VerticalTabStripRegionView* SetUpVerticalStrip() {
-    browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition,
+    browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition,
                                                  2 /* kLeft */);
     base::RunLoop().RunUntilIdle();
     browser_view()->DeprecatedLayoutImmediately();

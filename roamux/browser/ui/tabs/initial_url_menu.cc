@@ -7,7 +7,8 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_finder.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "content/public/browser/web_contents.h"
 #include "roamux/browser/tabs/refresh_all_initial_urls_command.h"
@@ -76,11 +77,13 @@ class InitialUrlMenuModel : public ui::SimpleMenuModel,
       // permanently inert — does not apply here and would yield an item that is
       // always enabled. Note this deliberately does NOT ask about contents_:
       // the clicked tab may well be ineligible while others are not.
-      Browser* browser = chrome::FindBrowserWithTab(contents_.get());
+      BrowserWindowInterface* browser =
+          GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+              contents_.get());
       if (!browser) {
         return false;
       }
-      TabStripModel* model = browser->tab_strip_model();
+      TabStripModel* model = browser->GetTabStripModel();
       for (int i = 0; i < model->count(); ++i) {
         if (CanReloadInitialUrlForContents(model->GetWebContentsAt(i))) {
           return true;
@@ -102,7 +105,9 @@ class InitialUrlMenuModel : public ui::SimpleMenuModel,
     if (command_id != kRefreshAllInitialUrlsCommandId || !contents_) {
       return false;
     }
-    Browser* browser = chrome::FindBrowserWithTab(contents_.get());
+    BrowserWindowInterface* browser =
+        GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+            contents_.get());
     if (!browser) {
       return false;
     }
@@ -123,7 +128,7 @@ class InitialUrlMenuModel : public ui::SimpleMenuModel,
     if (!row) {
       return false;
     }
-    const Chord chord = GetCurrentChord(browser->profile()->GetPrefs(), *row);
+    const Chord chord = GetCurrentChord(browser->GetProfile()->GetPrefs(), *row);
     int modifiers = ui::EF_NONE;
     if (chord.cmd) {
       modifiers |= ui::EF_COMMAND_DOWN;
@@ -188,7 +193,9 @@ class InitialUrlMenuModel : public ui::SimpleMenuModel,
         // submenu is retained by a window-scoped TabMenuModel and outlives
         // tabs); resolving a Browser* adds a second check, it does not retire
         // the first.
-        if (Browser* browser = chrome::FindBrowserWithTab(contents)) {
+        if (BrowserWindowInterface* browser =
+                GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+                    contents)) {
           RefreshAllInitialUrls(browser);
         }
         break;

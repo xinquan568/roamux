@@ -21,9 +21,10 @@ namespace {
 
 // The roam-214 house pattern: per-Browser state in a function-local
 // NoDestructor map rather than a global observer registry.
-std::map<Browser*, std::unique_ptr<InitialUrlRefreshRun>>& Runs() {
+std::map<BrowserWindowInterface*, std::unique_ptr<InitialUrlRefreshRun>>&
+Runs() {
   static base::NoDestructor<
-      std::map<Browser*, std::unique_ptr<InitialUrlRefreshRun>>>
+      std::map<BrowserWindowInterface*, std::unique_ptr<InitialUrlRefreshRun>>>
       runs;
   return *runs;
 }
@@ -42,7 +43,8 @@ std::map<Browser*, std::unique_ptr<InitialUrlRefreshRun>>& Runs() {
 // (satisfying (b)). Removing the entry before returning also means no successor
 // can be created while this entry is still present, which dissolves the
 // delete-the-successor hazard rather than merely guarding against it.
-void RetireFinishedRun(Browser* browser, InitialUrlRefreshRun* finished) {
+void RetireFinishedRun(BrowserWindowInterface* browser,
+                       InitialUrlRefreshRun* finished) {
   auto it = Runs().find(browser);
   if (it == Runs().end() || it->second.get() != finished) {
     return;  // already replaced or retired.
@@ -67,7 +69,7 @@ bool CanRefreshAllInitialUrls(const BrowserWindowInterface* browser) {
   return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL;
 }
 
-void RefreshAllInitialUrls(Browser* browser) {
+void RefreshAllInitialUrls(BrowserWindowInterface* browser) {
   if (!CanRefreshAllInitialUrls(browser)) {
     return;
   }

@@ -6,6 +6,7 @@
 
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
+#include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_service.h"
 #include "components/proxy_config/pref_proxy_config_tracker_impl.h"
@@ -116,7 +117,6 @@ void RoamuxProxyHandler::OnJavascriptAllowed() {
       proxy_config::prefs::kProxyOverrideRules,
       proxy_config::prefs::kEnableProxyOverrideRulesForAllUsers,
       proxy_config::prefs::kProxyOverrideRulesScope,
-      proxy_config::prefs::kProxyOverrideRulesAffiliation,
   };
   for (const char* pref : watched) {
     if (profile_->GetPrefs()->FindPreference(pref)) {
@@ -268,7 +268,12 @@ base::DictValue RoamuxProxyHandler::BuildState() {
   state.Set("overrideRulesConfigured",
             !prefs->GetList(proxy_config::prefs::kProxyOverrideRules).empty());
   net::ProxyConfigWithAnnotation engine_config;
-  PrefProxyConfigTrackerImpl::ReadPrefConfig(prefs, &engine_config);
+  policy::PolicyService* policy_service =
+      profile_->GetProfilePolicyConnector()
+          ? profile_->GetProfilePolicyConnector()->policy_service()
+          : nullptr;
+  PrefProxyConfigTrackerImpl::ReadPrefConfig(prefs, &engine_config,
+                                             policy_service);
   state.Set("overrideRulesActive",
             !engine_config.value().proxy_override_rules().empty());
   const PrefService::Preference* rules_pref =

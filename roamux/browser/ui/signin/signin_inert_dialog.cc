@@ -5,12 +5,12 @@
 #include <utility>
 
 #include "base/functional/callback_helpers.h"
-#include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_finder.h"
-#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "components/constrained_window/constrained_window_views.h"
 #include "roamux/browser/signin/roamux_signin_build_state.h"
 #include "roamux/browser/signin/signin_inert.h"
+#include "ui/base/base_window.h"
 #include "ui/base/models/dialog_model.h"
 
 namespace roamux::signin_ui {
@@ -31,9 +31,12 @@ bool MaybeInterceptInertSignin(Profile* profile) {
   // window of that profile; a windowless (programmatic) call is intercepted
   // without a dialog and is observable via
   // WasInertSigninInterceptedForTesting.
-  Browser* browser =
-      profile ? chrome::FindBrowserWithProfile(profile) : nullptr;
-  if (browser && browser->window()) {
+  BrowserWindowInterface* browser =
+      profile
+          ? ProfileBrowserCollection::GetForProfile(profile)
+                ->GetLastActiveBrowser()
+          : nullptr;
+  if (browser && browser->GetWindow()) {
     ui::DialogModel::Builder builder;
     builder.SetInternalName("RoamuxSigninInertDialog")
         .SetTitle(u"Google sign-in isn't available in this build")
@@ -41,8 +44,8 @@ bool MaybeInterceptInertSignin(Profile* profile) {
             ui::DialogModelLabel(roamux::signin::GetInertSigninExplanation(
                 roamux::signin::GetBuildState())))
         .AddOkButton(base::DoNothing());
-    constrained_window::ShowBrowserModal(builder.Build(),
-                                         browser->window()->GetNativeWindow());
+    constrained_window::ShowBrowserModal(
+        builder.Build(), browser->GetWindow()->GetNativeWindow());
     roamux::signin::RecordInertExplanationShown();
   }
   return true;

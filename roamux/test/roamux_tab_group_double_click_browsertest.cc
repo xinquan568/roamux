@@ -82,8 +82,7 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
  protected:
   RoamuxTabGroupDoubleClickTestBase(bool vertical, bool feature_on)
       : vertical_(vertical) {
-    std::vector<base::test::FeatureRef> on = {
-        features::kTabStripPosition, ::features::kTabGroupsCollapseFreezing};
+    std::vector<base::test::FeatureRef> on = {features::kTabStripPosition};
     std::vector<base::test::FeatureRef> off;
     (feature_on ? on : off).push_back(features::kTabGroupHeaderDoubleClickAll);
     features_.InitWithFeatures(on, off);
@@ -91,10 +90,10 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
 
   void SetUpOnMainThread() override {
     test::RoamuxBrowserTest::SetUpOnMainThread();
-    browser()->profile()->GetPrefs()->SetInteger(
+    browser()->GetProfile()->GetPrefs()->SetInteger(
         prefs::kTabStripPosition, vertical_ ? kPlacementLeft : kPlacementTop);
     // A NEW window picks the placement up deterministically.
-    test_browser_ = CreateBrowser(browser()->profile());
+    test_browser_ = CreateBrowser(browser()->GetProfile());
     ASSERT_TRUE(base::test::RunUntil([&]() { return StripReady(); }));
     // Tab 0 (from CreateBrowser) stays ungrouped and active; 6 more tabs make
     // groups A{1,2}, B{3,4}, C{5,6}.
@@ -207,7 +206,8 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
 
   const bool vertical_;
   base::test::ScopedFeatureList features_;
-  raw_ptr<Browser, AcrossTasksDanglingUntriaged> test_browser_ = nullptr;
+  raw_ptr<BrowserWindowInterface, AcrossTasksDanglingUntriaged> test_browser_ =
+      nullptr;
   std::unique_ptr<base::UserActionTester> actions_;
   TabGroupId a_ = TabGroupId::GenerateNew();
   TabGroupId b_ = TabGroupId::GenerateNew();

@@ -61,7 +61,7 @@ class RoamuxVerticalTabsTelemetryTest : public roamux::test::RoamuxBrowserTest {
   }
 
  protected:
-  PrefService* prefs() { return browser()->profile()->GetPrefs(); }
+  PrefService* prefs() { return browser()->GetProfile()->GetPrefs(); }
 
   base::test::ScopedFeatureList features_;
 };
@@ -156,7 +156,7 @@ class RoamuxVerticalTabsTelemetryFlagOffTest
   }
 
  protected:
-  PrefService* prefs() { return browser()->profile()->GetPrefs(); }
+  PrefService* prefs() { return browser()->GetProfile()->GetPrefs(); }
 
   base::test::ScopedFeatureList features_;
 };

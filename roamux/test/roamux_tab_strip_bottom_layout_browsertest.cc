@@ -38,6 +38,16 @@ views::View* FindViewByClassName(views::View* root, std::string_view name) {
   return nullptr;
 }
 
+// M159 split HorizontalTabStripRegionView into HorizontalTabStripRegionViewOld
+// (default) and HorizontalTabStripRegionView (behind flag).
+views::View* FindHorizontalTabStripRegionView(views::View* root) {
+  if (views::View* hit =
+          FindViewByClassName(root, "HorizontalTabStripRegionView")) {
+    return hit;
+  }
+  return FindViewByClassName(root, "HorizontalTabStripRegionViewOld");
+}
+
 class RoamuxTabStripBottomLayoutTest : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxTabStripBottomLayoutTest() {
@@ -50,7 +60,7 @@ class RoamuxTabStripBottomLayoutTest : public roamux::test::RoamuxBrowserTest {
   }
 
   views::View* horizontal_strip_region() {
-    return FindViewByClassName(browser_view(), "HorizontalTabStripRegionView");
+    return FindHorizontalTabStripRegionView(browser_view());
   }
 
   // The strip region's bounds in BrowserView coordinates.
@@ -63,7 +73,7 @@ class RoamuxTabStripBottomLayoutTest : public roamux::test::RoamuxBrowserTest {
   }
 
   void SetPlacementAndLayout(int value) {
-    browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition,
+    browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition,
                                                  value);
     base::RunLoop().RunUntilIdle();
     views::View* bv = browser_view();
@@ -116,10 +126,10 @@ class RoamuxTabStripBottomLayoutFlagOffTest
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripBottomLayoutFlagOffTest,
                        PrefIsInertWhenFlagOff) {
   BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser());
-  browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 1);
+  browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 1);
   base::RunLoop().RunUntilIdle();
   bv->DeprecatedLayoutImmediately();
-  views::View* strip = FindViewByClassName(bv, "HorizontalTabStripRegionView");
+  views::View* strip = FindHorizontalTabStripRegionView(bv);
   ASSERT_NE(nullptr, strip);
   gfx::RectF rect(gfx::SizeF(strip->size()));
   views::View::ConvertRectToTarget(strip, bv, &rect);
@@ -143,7 +153,7 @@ class RoamuxTabStripCoexistenceTest : public roamux::test::RoamuxBrowserTest {
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripCoexistenceTest,
                        RoamuxBottomWinsOverUpstreamVerticalTabs) {
   BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser());
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   prefs->SetBoolean(::prefs::kVerticalTabsEnabled, true);
   prefs->SetInteger(prefs::kTabStripPosition, 1);  // roamux bottom.
   base::RunLoop().RunUntilIdle();
@@ -156,7 +166,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripCoexistenceTest,
     EXPECT_FALSE(vertical->GetVisible());
   }
   views::View* horizontal =
-      FindViewByClassName(bv, "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(bv);
   ASSERT_NE(nullptr, horizontal);
   EXPECT_TRUE(horizontal->GetVisible());
   gfx::RectF rect(gfx::SizeF(horizontal->size()));

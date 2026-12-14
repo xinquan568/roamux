@@ -2,7 +2,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.css b
 index 6e6a63e..8658201 100644
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.css
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.css
-@@ -103,3 +103,26 @@
+@@ -103,3 +103,29 @@
    transition-delay: 0ms;
    opacity: 0;
  }
@@ -14,17 +14,20 @@ index 6e6a63e..8658201 100644
 +  flex-shrink: 0;
 +  margin-inline-end: 20px;
 +}
++
 +#about-menu #roamuxMenuText {
 +  display: flex;
 +  flex-direction: column;
 +  justify-content: center;
 +  line-height: 1.35;
 +}
++
 +#about-menu #roamuxMenuVersion {
 +  color: var(--cr-secondary-text-color);
 +  font-size: 11px;
 +  font-weight: 400;
 +}
++
 +/* roam-167: keep version text legible when the About entry is selected. */
 +#about-menu[selected] #roamuxMenuVersion {
 +  color: inherit;

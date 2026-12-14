@@ -37,7 +37,7 @@ index 0dabb77..cd58dfb 100644
 +  // Roamux (roam-7): live tab-strip placement switching.
 +  roamux_tab_strip_placement_observer_ =
 +      std::make_unique<roamux::tabs::TabStripPlacementObserver>(
-+          browser_->profile()->GetPrefs(),
++          browser_->GetProfile()->GetPrefs(),
 +          base::BindRepeating(
 +              [](BrowserView* view) { view->InvalidateLayout(); },
 +              base::Unretained(this)));
@@ -72,6 +72,21 @@ index 39f1b1c..e584cb6 100644
    // Outward-projecting corners of the vertical tab strip.
    raw_ptr<CustomFloatingCorner> vertical_tab_strip_top_corner_ = nullptr;
    raw_ptr<CustomFloatingCorner> vertical_tab_strip_bottom_corner_ = nullptr;
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+index 08df6d9f55..f67cfef5a7 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+@@ -43,6 +43,10 @@ BrowserViewLayoutViews& BrowserViewLayoutViews::operator=(
+     BrowserViewLayoutViews&&) noexcept = default;
+ BrowserViewLayoutViews::~BrowserViewLayoutViews() noexcept = default;
+ 
++PrefService* BrowserViewLayoutDelegate::GetRoamuxPrefs() const {
++  return nullptr;
++}
++
+ constexpr int BrowserViewLayout::kMainBrowserContentsMinimumWidth;
+ 
+ class BrowserViewLayout::BrowserModalDialogHostViews
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h
 index 2d92bee..5b0a771 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h
@@ -90,7 +105,7 @@ index 2d92bee..5b0a771 100644
    virtual int GetRestoredWindowCornerRadius() const = 0;
 +  // Roamux (roam-7): returns the profile's PrefService for tab-strip
 +  // placement layout decisions (null in mock layout tests).
-+  virtual PrefService* GetRoamuxPrefs() const { return nullptr; }
++  virtual PrefService* GetRoamuxPrefs() const;
  };
  
  #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_LAYOUT_BROWSER_VIEW_LAYOUT_DELEGATE_H_

@@ -22,6 +22,7 @@
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
@@ -78,19 +79,19 @@ class RoamuxTabStripToggleTest : public test::RoamuxBrowserTest {
     // The hover model reads the REAL cursor (IsMouseHovered). Park it far
     // bottom-right so it can never hover the left-docked strip.
     CGWarpMouseCursorPosition(CGPointMake(4000, 4000));
-    PrefService* prefs = browser()->profile()->GetPrefs();
+    PrefService* prefs = browser()->GetProfile()->GetPrefs();
     prefs->SetInteger(roamux::prefs::kTabStripPosition, kPlacementLeft);
     prefs->SetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled, true);
     // Mode A presumes a collapsed rail; a NEW window created after this
     // pref restores collapsed state deterministically.
     prefs->SetBoolean(::prefs::kVerticalTabsCollapsedState, true);
-    test_browser_ = CreateBrowser(browser()->profile());
+    test_browser_ = CreateBrowser(browser()->GetProfile());
     ASSERT_TRUE(
         base::test::RunUntil([&]() { return region_view() != nullptr; }));
     ASSERT_TRUE(base::test::RunUntil([&]() { return !IsPeekOpen(); }));
   }
 
-  Browser* test_browser() { return test_browser_; }
+  BrowserWindowInterface* test_browser() { return test_browser_; }
 
   BrowserView* test_view() {
     return BrowserView::GetBrowserViewForBrowser(test_browser_);
@@ -111,7 +112,7 @@ class RoamuxTabStripToggleTest : public test::RoamuxBrowserTest {
   }
 
   void Toggle() {
-    test_browser_->command_controller()->ExecuteCommand(
+    chrome::BrowserCommandController::From(test_browser_)->ExecuteCommand(
         IDC_ROAMUX_TOGGLE_TAB_STRIP);
   }
 
@@ -132,12 +133,13 @@ class RoamuxTabStripToggleTest : public test::RoamuxBrowserTest {
         test_view()->GetWidget()->GetNativeWindow());
   }
 
-  raw_ptr<Browser, AcrossTasksDanglingUntriaged> test_browser_ = nullptr;
+  raw_ptr<BrowserWindowInterface, AcrossTasksDanglingUntriaged> test_browser_ =
+      nullptr;
   base::test::ScopedFeatureList features_;
 };
 
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, CommandEnabledForLeftDock) {
-  EXPECT_TRUE(test_browser()->command_controller()->IsCommandEnabled(
+  EXPECT_TRUE(chrome::BrowserCommandController::From(test_browser())->IsCommandEnabled(
       IDC_ROAMUX_TOGGLE_TAB_STRIP));
 }
 
@@ -222,11 +224,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, LifecycleResetOnPlacementTop) {
   // defocuses defensively on its own reset path). The reset semantics under
   // test (unpin + command disable) are independent of that hazard.
   test_view()->GetFocusManager()->ClearFocus();
-  browser()->profile()->GetPrefs()->SetInteger(roamux::prefs::kTabStripPosition,
+  browser()->GetProfile()->GetPrefs()->SetInteger(roamux::prefs::kTabStripPosition,
                                                kPlacementTop);
   // Command disables; transient state resets with the strip gone.
   ASSERT_TRUE(base::test::RunUntil([&]() {
-    return !test_browser()->command_controller()->IsCommandEnabled(
+    return !chrome::BrowserCommandController::From(test_browser())->IsCommandEnabled(
         IDC_ROAMUX_TOGGLE_TAB_STRIP);
   }));
 }
@@ -237,7 +239,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsPeekOpen(); }));
   // F4 teardown order: region view dies before the features-owned
   // controller; closing must not crash or dangle.
-  Browser* closing = test_browser_;
+  BrowserWindowInterface* closing = test_browser_;
   test_browser_ = nullptr;
   chrome::CloseWindow(closing);
   ui_test_utils::WaitForBrowserToClose(closing);
@@ -325,8 +327,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   Toggle();
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsPeekOpen(); }));
   // D9: deactivation falls out of lock priority — stays pinned.
-  Browser* other = CreateBrowser(browser()->profile());
-  other->window()->Activate();
+  BrowserWindowInterface* other = CreateBrowser(browser()->GetProfile());
+  other->GetWindow()->Activate();
   EXPECT_TRUE(StaysOpen());
 }
 
@@ -354,22 +356,27 @@ TabView* FindActiveTabView(views::View* root) {
 // clears the focus manager, which blurs it with nothing focused —
 // upstream M159 now guards TabView::OnBlur/OnFocus (retiring patch 0074);
 // this regression case stays as a pin-drift sentinel.
-// macOS stores and clears the focused view when a window loses key status,
-// so focus is established AFTER the window has gone inactive.
+// M159's FocusManager::SetFocusedViewWithReason activates an inactive widget on
+// RequestFocus() and stores the focused view when the window deactivates; focus
+// the tab view while active, deactivate the window so it stays the stored focus
+// view on an inactive widget, and close the inactive window.
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
                        FocusedStripTabSurvivesInactiveWindowClose) {
   Toggle();
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsPeekOpen(); }));
   views::Widget* widget = test_view()->GetWidget();
-  browser()->window()->Activate();
-  ASSERT_TRUE(base::test::RunUntil([&]() { return !widget->IsActive(); }));
+  test_browser_->GetWindow()->Activate();
+  ASSERT_TRUE(base::test::RunUntil([&]() { return widget->IsActive(); }));
   TabView* tab_view = FindActiveTabView(region_view());
   ASSERT_TRUE(tab_view);
   tab_view->RequestFocus();
   views::FocusManager* focus_manager = test_view()->GetFocusManager();
   ASSERT_EQ(focus_manager->GetFocusedView(), tab_view);
+  browser()->GetWindow()->Activate();
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !widget->IsActive(); }));
+  ASSERT_EQ(focus_manager->GetStoredFocusView(), tab_view);
   ASSERT_FALSE(widget->IsActive());
-  Browser* closing = test_browser_;
+  BrowserWindowInterface* closing = test_browser_;
   test_browser_ = nullptr;
   chrome::CloseWindow(closing);
   ui_test_utils::WaitForBrowserToClose(closing);
@@ -383,13 +390,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   Toggle();
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsPeekOpen(); }));
   views::Widget* widget = test_view()->GetWidget();
-  test_browser_->window()->Activate();
+  test_browser_->GetWindow()->Activate();
   ASSERT_TRUE(base::test::RunUntil([&]() { return widget->IsActive(); }));
   TabView* tab_view = FindActiveTabView(region_view());
   ASSERT_TRUE(tab_view);
   tab_view->RequestFocus();
   ASSERT_EQ(test_view()->GetFocusManager()->GetFocusedView(), tab_view);
-  Browser* closing = test_browser_;
+  BrowserWindowInterface* closing = test_browser_;
   test_browser_ = nullptr;
   chrome::CloseWindow(closing);
   ui_test_utils::WaitForBrowserToClose(closing);
@@ -400,7 +407,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, HoverSettingFlipResets) {
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsPeekOpen(); }));
   // D9: flipping expand-on-hover OFF resets the transient pin; the command
   // then behaves as Mode B.
-  browser()->profile()->GetPrefs()->SetBoolean(
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
       ::prefs::kVerticalTabsExpandOnHoverEnabled, false);
   ASSERT_TRUE(base::test::RunUntil([&]() { return !IsPeekOpen(); }));
   const bool before = state()->GetCollapseState() ==
@@ -418,16 +425,16 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   // it and the controller re-attaches (region-view ctor hook) — the pin
   // must work again.
   test_view()->GetFocusManager()->ClearFocus();
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   prefs->SetInteger(roamux::prefs::kTabStripPosition, kPlacementTop);
   ASSERT_TRUE(base::test::RunUntil([&]() {
-    return !test_browser()->command_controller()->IsCommandEnabled(
+    return !chrome::BrowserCommandController::From(test_browser())->IsCommandEnabled(
         IDC_ROAMUX_TOGGLE_TAB_STRIP);
   }));
   prefs->SetInteger(roamux::prefs::kTabStripPosition, kPlacementLeft);
   ASSERT_TRUE(base::test::RunUntil([&]() { return region_view() != nullptr; }));
   ASSERT_TRUE(base::test::RunUntil([&]() {
-    return test_browser()->command_controller()->IsCommandEnabled(
+    return chrome::BrowserCommandController::From(test_browser())->IsCommandEnabled(
         IDC_ROAMUX_TOGGLE_TAB_STRIP);
   }));
   Toggle();
@@ -446,7 +453,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, FullscreenEntryUnpins) {
   chrome::ToggleFullscreenMode(test_browser());
   // The command still works after leaving fullscreen.
   ASSERT_TRUE(base::test::RunUntil([&]() {
-    return test_browser()->command_controller()->IsCommandEnabled(
+    return chrome::BrowserCommandController::From(test_browser())->IsCommandEnabled(
         IDC_ROAMUX_TOGGLE_TAB_STRIP);
   }));
 }
@@ -454,7 +461,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, FullscreenEntryUnpins) {
 // Mode B: expand-on-hover OFF — the shortcut IS the collapse button (the
 // persisted state flips; no pin machinery).
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, ModeBTogglesLikeButton) {
-  browser()->profile()->GetPrefs()->SetBoolean(
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
       ::prefs::kVerticalTabsExpandOnHoverEnabled, false);
   const bool before = state()->GetCollapseState() ==
                       ::tabs::VerticalTabStripCollapseState::kExpanded;
@@ -483,7 +490,7 @@ class RoamuxTabStripToggleTopPlacementTest : public test::RoamuxBrowserTest {
  protected:
   void SetUpOnMainThread() override {
     test::RoamuxBrowserTest::SetUpOnMainThread();
-    browser()->profile()->GetPrefs()->SetInteger(
+    browser()->GetProfile()->GetPrefs()->SetInteger(
         roamux::prefs::kTabStripPosition, kPlacementTop);
   }
 
@@ -492,7 +499,7 @@ class RoamuxTabStripToggleTopPlacementTest : public test::RoamuxBrowserTest {
 
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTopPlacementTest,
                        ChordUnclaimedWhenDisabled) {
-  EXPECT_FALSE(browser()->command_controller()->IsCommandEnabled(
+  EXPECT_FALSE(chrome::BrowserCommandController::From(browser())->IsCommandEnabled(
       IDC_ROAMUX_TOGGLE_TAB_STRIP));
   NSWindow* window = BrowserView::GetBrowserViewForBrowser(browser())
                          ->GetWidget()
@@ -538,9 +545,9 @@ class RoamuxTabStripToggleFlagOffTest : public test::RoamuxBrowserTest {
 };
 
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleFlagOffTest, FlagOffIdentity) {
-  browser()->profile()->GetPrefs()->SetInteger(roamux::prefs::kTabStripPosition,
+  browser()->GetProfile()->GetPrefs()->SetInteger(roamux::prefs::kTabStripPosition,
                                                kPlacementLeft);
-  EXPECT_FALSE(browser()->command_controller()->IsCommandEnabled(
+  EXPECT_FALSE(chrome::BrowserCommandController::From(browser())->IsCommandEnabled(
       IDC_ROAMUX_TOGGLE_TAB_STRIP));
   EXPECT_EQ(roamux::tabs::CommandForKeyEventOverride(CtrlCmdTEvent(nil)), -1);
 }

@@ -63,3 +63,57 @@ index e2e24ad..f05c3a5 100644
    if (!current_web_contents) {  // May be NULL during tab restore.
      return;
    }
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -292,6 +292,8 @@
+   E(kActionContextualTasksCloseSidePanel) \
+   /*Roamux*/ \
+   E(kActionRoamuxReloadInitialUrl, IDC_RELOAD_INITIAL_URL) \
++  E(kActionRoamuxTabVisitBack, IDC_TAB_VISIT_BACK) \
++  E(kActionRoamuxTabVisitForward, IDC_TAB_VISIT_FORWARD) \
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ #define CHROME_PLATFORM_SPECIFIC_ACTION_IDS \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -249,6 +249,7 @@
+ #include "components/vector_icons/vector_icons.h"
+ #include "components/webapps/browser/installable/installable_metrics.h"
+ #include "printing/buildflags/buildflags.h"
++#include "roamux/browser/tab_visit/tab_visit_command.h"
+ #include "roamux/browser/tabs/reload_initial_url_command.h"
+ #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
+ #include "ui/accessibility/accessibility_features.h"
+@@ -1407,6 +1408,30 @@ void BrowserActions::InitializeChromeMenuActions() {
+           .SetEnabled(false)
+           .Build());
+ 
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                roamux::tab_visit::TabVisitBack(bwi);
++              },
++              bwi))
++          .SetActionId(kActionRoamuxTabVisitBack)
++          .SetEnabled(false)
++          .Build());
++
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                roamux::tab_visit::TabVisitForward(bwi);
++              },
++              bwi))
++          .SetActionId(kActionRoamuxTabVisitForward)
++          .SetEnabled(false)
++          .Build());
++
+   if (organizer_panel::IsOrganizerPanelFeatureEnabled()) {
+     root_action_item_->AddChild(
+         actions::ActionItem::Builder(

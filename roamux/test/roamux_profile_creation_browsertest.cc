@@ -127,7 +127,7 @@ class RoamuxProfileCreationFlagOffBrowserTest
 // Route-level + identity + isolation contract (issue Tests, all three points).
 IN_PROC_BROWSER_TEST_F(RoamuxProfileCreationFlagOnBrowserTest,
                        CreationIsNameOnlyNoAccountAndIsolated) {
-  Profile* original_profile = browser()->profile();
+  Profile* original_profile = browser()->GetProfile();
   ProfileManager* profile_manager = g_browser_process->profile_manager();
   const size_t initial_profiles = profile_manager->GetNumberOfProfiles();
 
@@ -143,9 +143,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxProfileCreationFlagOnBrowserTest,
 
   // The app's automatic continueWithoutAccount path creates the profile and
   // opens its browser (naming/theme continue in the customization surface).
-  Browser* new_browser = ui_test_utils::WaitForBrowserToOpen();
+  BrowserWindowInterface* new_browser = ui_test_utils::WaitForBrowserToOpen();
   ASSERT_NE(new_browser, nullptr);
-  Profile* new_profile = new_browser->profile();
+  Profile* new_profile = new_browser->GetProfile();
   ASSERT_NE(new_profile, nullptr);
   EXPECT_EQ(profile_manager->GetNumberOfProfiles(), initial_profiles + 1);
 
@@ -177,7 +177,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProfileCreationFlagOnBrowserTest,
 // profile a test creates.
 IN_PROC_BROWSER_TEST_F(RoamuxProfileCreationFlagOnBrowserTest,
                        FeedbackUploaderIsNotInstantiatedForCreatedProfiles) {
-  Profile* original_profile = browser()->profile();
+  Profile* original_profile = browser()->GetProfile();
   EXPECT_EQ(nullptr,
             feedback::FeedbackUploaderFactoryChrome::GetForBrowserContext(
                 original_profile));
@@ -186,9 +186,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxProfileCreationFlagOnBrowserTest,
   auto [step, type_choice_active] = ClickAddProfileAndReadState();
   EXPECT_EQ(step, "localProfileCustomization");
 
-  Browser* new_browser = ui_test_utils::WaitForBrowserToOpen();
+  BrowserWindowInterface* new_browser = ui_test_utils::WaitForBrowserToOpen();
   ASSERT_NE(new_browser, nullptr);
-  Profile* new_profile = new_browser->profile();
+  Profile* new_profile = new_browser->GetProfile();
   ASSERT_NE(new_profile, nullptr);
   ASSERT_NE(new_profile, original_profile);
 

@@ -37,12 +37,10 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[3]
 
 # path -> (exact owners as a list — identity and multiplicity — , citation)
-REGISTER = {
-    "roamux/browser/updates/roamux_version_updater.cc": (
-        ["roamux/BUILD.gn", "0033-settings-about-roamux.patch"],
-        "grill 2026-08-26 M25: listed by roamux_browser_unittests AND compiled into //chrome/browser/ui "
-        "by patch 0033 (ODR papered over with nogncheck); drained by the H13 umbrella (#297), not here"),
-}
+# Drained on M159 (roam-293): //chrome/browser/ui/webui/help became a
+# source_set (patch 0033), so roamux_browser_unittests now links it instead of
+# re-compiling roamux_version_updater.cc.
+REGISTER = {}
 
 SOURCES_LIST_RE = re.compile(r"\bsources\s*\+?=\s*\[(.*?)\]", re.S)
 STRING_RE = re.compile(r'"([^"]+\.(?:cc|mm))"')

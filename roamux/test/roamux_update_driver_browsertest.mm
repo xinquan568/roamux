@@ -108,7 +108,7 @@ class RoamuxUpdateDriverBrowserTest : public roamux::test::RoamuxBrowserTest {
     owner_ = CreateSparkleOwnerForTesting(
         InjectedSparkleStart{/*started=*/true, "", 0, ""});
     RoamuxUpdateServiceFactory::GetInstance()->SetTestingFactory(
-        browser()->profile(),
+        browser()->GetProfile(),
         base::BindRepeating(
             [](SparkleOwner* owner, content::BrowserContext*)
                 -> std::unique_ptr<KeyedService> {
@@ -117,7 +117,7 @@ class RoamuxUpdateDriverBrowserTest : public roamux::test::RoamuxBrowserTest {
             owner_.get()));
     ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
                                              GURL("chrome://settings/help")));
-    service_ = RoamuxUpdateServiceFactory::GetForProfile(browser()->profile());
+    service_ = RoamuxUpdateServiceFactory::GetForProfile(browser()->GetProfile());
     ASSERT_NE(nullptr, service_);
     web_contents_ = browser()->tab_strip_model()->GetActiveWebContents();
     ASSERT_TRUE(Reached("aboutPage() && aboutPage().shadowRoot"));

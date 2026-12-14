@@ -13,6 +13,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -38,6 +39,14 @@ views::View* FindViewByClassName(views::View* root, std::string_view name) {
   return nullptr;
 }
 
+views::View* FindHorizontalTabStripRegionView(views::View* root) {
+  if (views::View* hit =
+          FindViewByClassName(root, "HorizontalTabStripRegionView")) {
+    return hit;
+  }
+  return FindViewByClassName(root, "HorizontalTabStripRegionViewOld");
+}
+
 gfx::Rect BoundsIn(views::View* view, views::View* ancestor) {
   gfx::RectF rect(gfx::SizeF(view->size()));
   views::View::ConvertRectToTarget(view, ancestor, &rect);
@@ -56,7 +65,7 @@ class RoamuxFrameMatrixTest : public roamux::test::RoamuxBrowserTest {
   }
 
   void SetPlacementAndLayout(int value) {
-    browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition,
+    browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition,
                                                  value);
     base::RunLoop().RunUntilIdle();
     browser_view()->DeprecatedLayoutImmediately();
@@ -85,7 +94,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxFrameMatrixTest,
       << " ignores the caption exclusion";
   // And the bottom strip band never reaches the top-leading region.
   views::View* strip =
-      FindViewByClassName(browser_view(), "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(browser_view());
   ASSERT_NE(nullptr, strip);
   EXPECT_GT(BoundsIn(strip, browser_view()).y(),
             browser_view()->GetLocalBounds().height() / 2);
@@ -127,7 +136,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRtlPlacementTest,
 IN_PROC_BROWSER_TEST_F(RoamuxRtlPlacementTest, BottomPlacementFullWidthInRtl) {
   SetPlacementAndLayout(1);  // kBottom.
   views::View* strip =
-      FindViewByClassName(browser_view(), "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(browser_view());
   ASSERT_NE(nullptr, strip);
   const gfx::Rect bounds = BoundsIn(strip, browser_view());
   EXPECT_EQ(browser_view()->GetLocalBounds().bottom(), bounds.bottom());
@@ -160,7 +169,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxFrameMatrixTest, FullscreenMatrixIsSane) {
   // Back at top: stock-shaped layout.
   SetPlacementAndLayout(0);
   views::View* strip =
-      FindViewByClassName(browser_view(), "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(browser_view());
   ASSERT_NE(nullptr, strip);
   EXPECT_LT(BoundsIn(strip, browser_view()).y(),
             browser_view()->GetLocalBounds().height() / 2);
@@ -168,12 +177,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxFrameMatrixTest, FullscreenMatrixIsSane) {
 
 // D4: an app (PWA-style) window ignores the placement entirely.
 IN_PROC_BROWSER_TEST_F(RoamuxFrameMatrixTest, AppWindowIgnoresPlacement) {
-  browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 1);
-  Browser* app_browser = Browser::Create(Browser::CreateParams::CreateForApp(
-      "roamux_test_app", /*trusted_source=*/true, gfx::Rect(),
-      browser()->profile(), /*user_gesture=*/true));
+  browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 1);
+  BrowserWindowInterface* app_browser =
+      CreateBrowserWindow(BrowserWindowCreateParams::CreateForApp(
+          "roamux_test_app", /*trusted_source=*/true, gfx::Rect(),
+          browser()->GetProfile(), /*user_gesture=*/true));
   ASSERT_NE(nullptr, app_browser);
-  app_browser->window()->Show();
+  app_browser->GetWindow()->Show();
   base::RunLoop().RunUntilIdle();
 
   BrowserView* app_view = BrowserView::GetBrowserViewForBrowser(app_browser);
@@ -182,7 +192,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxFrameMatrixTest, AppWindowIgnoresPlacement) {
   // App windows have no tab strip; the roamux placement must not conjure one
   // (bottom band) nor a vertical strip.
   views::View* strip =
-      FindViewByClassName(app_view, "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(app_view);
   if (strip && strip->GetVisible()) {
     EXPECT_LT(BoundsIn(strip, app_view).y(),
               app_view->GetLocalBounds().height() / 2)

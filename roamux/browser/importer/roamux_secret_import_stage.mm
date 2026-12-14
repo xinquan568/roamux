@@ -95,7 +95,8 @@ size_t RoamuxSecretImportStage::ImportPasswords() {
         continue;  // Unparseable saved row — skip, don't abort the batch.
       }
       form.username_value = s.ColumnString16(3);
-      form.password_value = base::UTF8ToUTF16(*password);
+      form.password_value =
+          password_manager::PasswordString(base::UTF8ToUTF16(*password));
     }
     writer_->AddPasswordForm(form);  // Re-encrypts under Roamux on store.
     ++imported;

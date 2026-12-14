@@ -66,7 +66,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTestEnvBrowserTest,
                        FeedbackUploaderIsNotInstantiatedInOverlayTests) {
   EXPECT_EQ(nullptr,
             feedback::FeedbackUploaderFactoryChrome::GetForBrowserContext(
-                browser()->profile()));
+                browser()->GetProfile()));
 }
 
 // roam-240 env-guard (TDD: born RED pre-switch): overlay browsertests must run

@@ -112,20 +112,20 @@ class RoamuxSigninOptInFlagOffTest : public roamux::test::RoamuxBrowserTest {
 // The flags mirror re-exposes at startup: the switch acts as the opt-in.
 IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest, SwitchReexposesOnStartup) {
   EXPECT_TRUE(
-      browser()->profile()->GetPrefs()->GetBoolean(::prefs::kSigninAllowed));
+      browser()->GetProfile()->GetPrefs()->GetBoolean(::prefs::kSigninAllowed));
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInSuppressedTest,
                        NoOptInStaysSuppressed) {
   EXPECT_FALSE(
-      browser()->profile()->GetPrefs()->GetBoolean(::prefs::kSigninAllowed));
+      browser()->GetProfile()->GetPrefs()->GetBoolean(::prefs::kSigninAllowed));
 }
 
 // The settings toggle row is present while suppressed, and clicking it writes
 // roamux.signin.optional_entry_point_enabled.
 IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInSuppressedTest,
                        SettingsToggleWritesOptInPref) {
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   ASSERT_FALSE(prefs->GetBoolean(roamux::prefs::kSigninOptionalEntryPoint));
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
@@ -167,13 +167,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest,
 // The profile-menu invocation (its exact call + access point) and the direct
 // multi-account entry are intercepted too.
 IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest, FunnelEntriesAreIntercepted) {
-  Profile* profile = browser()->profile();
+  Profile* profile = browser()->GetProfile();
   const int tabs_before = browser()->tab_strip_model()->count();
 
   roamux::signin::ResetInertSigninTestState();
   signin_ui_util::EnableHistorySyncFromSingleAccountPromo(
       profile, CoreAccountInfo(),
-      signin_metrics::AccessPoint::kAvatarBubbleSignIn);
+      signin_metrics::AccessPoint::kProfileMenuPrimaryButton);
   EXPECT_TRUE(roamux::signin::WasInertExplanationShownForTesting());
 
   roamux::signin::ResetInertSigninTestState();
@@ -216,7 +216,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInTest, ExplanationDialogShows) {
   roamux::signin::ResetInertSigninTestState();
   roamux::signin::UnsuppressInertExplanationDialogForTesting();
   signin_ui_util::SignInFromSingleAccountPromo(
-      browser()->profile(), CoreAccountInfo(),
+      browser()->GetProfile(), CoreAccountInfo(),
       signin_metrics::AccessPoint::kBookmarkBubble);
   views::Widget* dialog = waiter.WaitIfNeededAndGet();
   ASSERT_NE(dialog, nullptr);

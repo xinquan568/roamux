@@ -19,36 +19,42 @@ index 5bbc68b..59d2b00 100644
      # TODO(crbug.com/1013466): Browser Settings should not depend on ash/webui/
      # code. The codepath needing this (in people_page.ts) should be removed when
 diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
-index f736b23..894653c 100644
+index f736b23b36..96bada394d 100644
 --- a/chrome/browser/resources/settings/about_page/about_page.html.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
-@@ -12,10 +12,21 @@ export function getHtml(this: SettingsAboutPageElement) {
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+-import {html} from '//resources/lit/v3_0/lit.rollup.js';
++import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
+ 
+ import {RestartType} from '../relaunch_mixin_lit.js';
+ 
+@@ -12,9 +12,19 @@ export function getHtml(this: SettingsAboutPageElement) {
    return html`<!--_html_template_start_-->
  <settings-section page-title="$i18n{aboutPageTitle}">
    <div class="cr-row two-line first">
 -    <img id="productLogo" @click="${this.onProductLogoClick_}"
 -        srcset="chrome://theme/current-channel-logo@1x 1x,
 -                chrome://theme/current-channel-logo@2x 2x"
--        alt="$i18n{aboutProductLogoAlt}" role="presentation">
-+    <!-- roam-140: the branded Roamux logo (settings-served asset) or the
-+      native channel logo, gated by roamuxBrandedAbout. -->
-+    ${this.roamuxBrandedAbout_ ? html`
-+      <!-- roam-167: 48x48 — roamux_logo.svg is 512x512 intrinsic and the
-+        upstream #productLogo has no size rule (it assumed a 32px channel
-+        PNG), so without this the tile fills the whole card. -->
-+      <img id="productLogo" class="roamux-logo" width="48" height="48"
-+          src="chrome://settings/roamux_about/roamux_logo.svg"
-+          alt="$i18n{aboutProductLogoAlt}" role="presentation">
-+    ` : html`
-+      <img id="productLogo" @click="${this.onProductLogoClick_}"
-+          srcset="chrome://theme/current-channel-logo@1x 1x,
-+                  chrome://theme/current-channel-logo@2x 2x"
-+          alt="$i18n{aboutProductLogoAlt}" role="presentation">
-+    `}
++    <!-- roam-140/roam-167: single unconditional #productLogo (required by
++      SettingsAboutPageElement['$'] ESLint check). When roamuxBrandedAbout is
++      on, serves the 48x48 roamux_logo.svg asset instead of current-channel-logo. -->
++    <img id="productLogo"
++        class="${this.roamuxBrandedAbout_ ? 'roamux-logo' : nothing}"
++        width="${this.roamuxBrandedAbout_ ? '48' : nothing}"
++        height="${this.roamuxBrandedAbout_ ? '48' : nothing}"
++        src="${this.roamuxBrandedAbout_ ?
++            'chrome://settings/roamux_about/roamux_logo.svg' : nothing}"
++        srcset="${this.roamuxBrandedAbout_ ? nothing :
++            'chrome://theme/current-channel-logo@1x 1x, ' +
++            'chrome://theme/current-channel-logo@2x 2x'}"
++        @click="${this.onProductLogoClick_}"
+         alt="$i18n{aboutProductLogoAlt}" role="presentation">
      <div class="product-title">$i18n{aboutProductTitle}</div>
    </div>
-   <div class="cr-row two-line">
-@@ -41,6 +52,14 @@ export function getHtml(this: SettingsAboutPageElement) {
+@@ -41,6 +51,14 @@ export function getHtml(this: SettingsAboutPageElement) {
              aria-label="$i18nPolymer{aboutLearnMoreUpdatingErrors}">
            $i18n{learnMore}
          </a>
@@ -63,7 +69,7 @@ index f736b23..894653c 100644
        </div>
        <span id="deprecationWarning"
            ?hidden="${!this.obsoleteSystemInfo_.obsolete}">
-@@ -52,10 +71,33 @@ export function getHtml(this: SettingsAboutPageElement) {
+@@ -52,10 +70,33 @@ export function getHtml(this: SettingsAboutPageElement) {
        </span>
  </if>
        <div class="secondary">$i18n{aboutBrowserVersion}</div>
@@ -98,7 +104,7 @@ index f736b23..894653c 100644
            @click="${this.onRelaunchClick_}">
          $i18n{aboutRelaunch}
 diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome/browser/resources/settings/about_page/about_page.ts
-index 0390827..4f5ea8d 100644
+index 0390827104..8fa65f53f3 100644
 --- a/chrome/browser/resources/settings/about_page/about_page.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.ts
 @@ -21,9 +21,9 @@ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_
@@ -270,6 +276,16 @@ index 0390827..4f5ea8d 100644
          }
          const connectMessage = this.currentUpdateStatusEvent_!.connectionTypes;
          if (connectMessage) {
+@@ -329,6 +418,9 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+   }
+ 
+   protected onProductLogoClick_() {
++    if (this.roamuxBrandedAbout_) {
++      return;
++    }
+     this.$.productLogo.animate(
+         {
+           transform: ['none', 'rotate(-10turn)'],
 diff --git a/chrome/browser/resources/settings/about_page/about_page_browser_proxy.ts b/chrome/browser/resources/settings/about_page/about_page_browser_proxy.ts
 index 10bea46..2453c03 100644
 --- a/chrome/browser/resources/settings/about_page/about_page_browser_proxy.ts

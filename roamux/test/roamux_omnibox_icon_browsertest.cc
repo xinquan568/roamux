@@ -61,15 +61,15 @@ std::vector<SkColor> FixedColoursOf(const gfx::VectorIcon& icon) {
 class TestChromeLocationBarModelDelegate
     : public ChromeLocationBarModelDelegate {
  public:
-  explicit TestChromeLocationBarModelDelegate(Browser* browser)
+  explicit TestChromeLocationBarModelDelegate(BrowserWindowInterface* browser)
       : browser_(browser) {}
 
   content::WebContents* GetActiveWebContents() const override {
-    return browser_->tab_strip_model()->GetActiveWebContents();
+    return browser_->GetTabStripModel()->GetActiveWebContents();
   }
 
  private:
-  const raw_ptr<Browser> browser_;
+  const raw_ptr<BrowserWindowInterface> browser_;
 };
 
 }  // namespace
@@ -113,7 +113,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxOmniboxIconBrowserTest,
   EXPECT_EQ(&roamux::kRoamuxProductIcon, icon)
       << "chrome:// chip icon is '" << icon->name
       << "', not the Roamux mark (still the Chromium glyph?)";
-  EXPECT_NE(&omnibox::kProductChromeRefreshIcon, icon);
+  EXPECT_NE(&omnibox::kProductChromeRefreshOldIcon, icon);
 
   // Fixed-colour proof: the returned icon carries exactly the four palette
   // rays (PATH_COLOR_ARGB overrides the tint, so this IS the rendered art).

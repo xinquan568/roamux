@@ -7,9 +7,9 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_keyboard_shortcuts_mac.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser_finder.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/cocoa/accelerators_cocoa.h"
 #include "roamux/browser/tabs/refresh_all_initial_urls_command.h"
 #include "roamux/browser/ui/views/tabs/tab_strip_toggle_command.h"
@@ -111,7 +111,8 @@ bool IsAvailableForTarget(int command_id, BrowserWindowInterface* target) {
 
 int CommandForKeyEventOverride(NSEvent* event) {
   const Chord chord = ChordFromEvent(event);
-  BrowserWindowInterface* last_active = chrome::FindLastActive();
+  BrowserWindowInterface* last_active =
+      GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
 
   // roam-214 (plan R1), scoped to the toggle command ONLY — existing
   // shortcuts keep their historical last-active resolution below. BOTH the

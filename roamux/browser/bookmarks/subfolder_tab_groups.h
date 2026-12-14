@@ -7,7 +7,7 @@
 
 #include "url/gurl.h"
 
-class Browser;
+class BrowserWindowInterface;
 class Profile;
 
 namespace bookmarks {
@@ -43,7 +43,7 @@ std::vector<SubfolderGroupPlan> BuildSubfolderGroupPlans(
 // plan as a named tab group (exact titles; colors assigned by the tab strip).
 // Shows the aggregate confirmation first when the total link count reaches
 // the bookmark-open prompt threshold.
-void OpenSubfolderGroupsInNewWindow(Browser* source,
+void OpenSubfolderGroupsInNewWindow(BrowserWindowInterface* source,
                                     std::vector<SubfolderGroupPlan> plans);
 
 // roam-220: the shared menu-surface seam — ALL gates in one place, used by
@@ -68,7 +68,7 @@ const bookmarks::BookmarkNode* ResolveSidePanelFolderForMenus(
 // Re-runs every gate and freshly rebuilds plans immediately before opening —
 // the WebUI message is untrusted input, so a stale or non-qualifying request
 // is a safe no-op (returns false). Opens via `source` on success.
-bool ValidateAndOpenSubfolderGroups(Browser* source,
+bool ValidateAndOpenSubfolderGroups(BrowserWindowInterface* source,
                                     const bookmarks::BookmarkNode* folder);
 
 // Test seam for the aggregate prompt: when set, replaces the dialog and

@@ -69,7 +69,7 @@ class RoamuxClearBrowsingDataTest : public roamux::test::RoamuxBrowserTest {
   TabStripModel* tabs() { return browser()->tab_strip_model(); }
   TabVisitTraversalCoordinator* coordinator() {
     return TabVisitTraversalCoordinatorFactory::GetForProfile(
-        browser()->profile());
+        browser()->GetProfile());
   }
 
   std::string UidAt(int index) {
@@ -112,7 +112,7 @@ class RoamuxClearBrowsingDataTest : public roamux::test::RoamuxBrowserTest {
   }
 
   void EnableReopen() {
-    browser()->profile()->GetPrefs()->SetBoolean(prefs::kReopenClosed, true);
+    browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kReopenClosed, true);
     tab_visit::CanTabVisitBack(browser());  // inject the reopen fn (roam-27).
     ASSERT_TRUE(coordinator()->has_reopen_fn());
   }
@@ -141,23 +141,23 @@ class RoamuxClearBrowsingDataTest : public roamux::test::RoamuxBrowserTest {
 IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest,
                        ClearAllTimeEmptiesJournal) {
   SeedThreeTabs();
-  ASSERT_GE(ReadVisits(browser()->profile()).size(), 3u);
+  ASSERT_GE(ReadVisits(browser()->GetProfile()).size(), 3u);
 
-  ClearHistory(browser()->profile(), base::Time(), base::Time::Max());
+  ClearHistory(browser()->GetProfile(), base::Time(), base::Time::Max());
 
-  EXPECT_EQ(0u, ReadVisits(browser()->profile()).size());
+  EXPECT_EQ(0u, ReadVisits(browser()->GetProfile()).size());
 }
 
 // A future-only range is a no-op: the journal is untouched (range respected).
 IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest, ClearFutureRangeIsNoOp) {
   SeedThreeTabs();
-  const size_t before = ReadVisits(browser()->profile()).size();
+  const size_t before = ReadVisits(browser()->GetProfile()).size();
   ASSERT_GE(before, 3u);
 
-  ClearHistory(browser()->profile(), base::Time::Now() + base::Days(1),
+  ClearHistory(browser()->GetProfile(), base::Time::Now() + base::Days(1),
                base::Time::Max());
 
-  EXPECT_EQ(before, ReadVisits(browser()->profile()).size());
+  EXPECT_EQ(before, ReadVisits(browser()->GetProfile()).size());
 }
 
 // F2: an all-time clear purges the in-memory reopenable cache so a cleared
@@ -173,8 +173,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest,
   ASSERT_EQ(-1, LiveIndexOfUid(uid_b));
   EnableReopen();
 
-  ClearHistory(browser()->profile(), base::Time(), base::Time::Max());
-  ASSERT_EQ(0u, ReadVisits(browser()->profile()).size());
+  ClearHistory(browser()->GetProfile(), base::Time(), base::Time::Max());
+  ASSERT_EQ(0u, ReadVisits(browser()->GetProfile()).size());
 
   // The closed uid is no longer reopenable: a Back gesture skips it
   // (unreachable — purged from reopenable_ and gone from the journal) and lands
@@ -199,14 +199,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest,
   coordinator()->StepBack();  // enter an active gesture (previewing back).
   ASSERT_TRUE(coordinator()->IsTraversalActive());
 
-  ClearHistory(browser()->profile(), base::Time(), base::Time::Max());
+  ClearHistory(browser()->GetProfile(), base::Time(), base::Time::Max());
   // OnBrowsingDataCleared cancelled the gesture.
   EXPECT_FALSE(coordinator()->IsTraversalActive());
-  ASSERT_EQ(0u, ReadVisits(browser()->profile()).size());
+  ASSERT_EQ(0u, ReadVisits(browser()->GetProfile()).size());
 
   // A now-stale Settle must NOT append the pre-clear landed URL.
   coordinator()->Settle();
-  EXPECT_EQ(0u, ReadVisits(browser()->profile()).size());
+  EXPECT_EQ(0u, ReadVisits(browser()->GetProfile()).size());
 
   // Live identity intact: a fresh settle records normally afterwards.
   ASSERT_NE(-1, LiveIndexOfUid(uid_a));
@@ -220,7 +220,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest,
 IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest,
                        PrepareCancelsGestureSynchronouslyNoReappend) {
   SeedThreeTabs();
-  const size_t seeded = ReadVisits(browser()->profile()).size();
+  const size_t seeded = ReadVisits(browser()->GetProfile()).size();
   ASSERT_GE(seeded, 3u);
 
   coordinator()->StepBack();  // active gesture, previewing back.
@@ -235,7 +235,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest,
   // window) must NOT append — no RecordVisit can be queued after the pending
   // delete.
   coordinator()->Settle();
-  EXPECT_EQ(seeded, ReadVisits(browser()->profile()).size());
+  EXPECT_EQ(seeded, ReadVisits(browser()->GetProfile()).size());
 }
 
 // Enterprise policy: with kAllowDeletingBrowserHistory=false the History block
@@ -244,15 +244,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest,
 // DCHECK).
 IN_PROC_BROWSER_TEST_F(RoamuxClearBrowsingDataTest, PolicyBlockedKeepsJournal) {
   SeedThreeTabs();
-  const size_t before = ReadVisits(browser()->profile()).size();
+  const size_t before = ReadVisits(browser()->GetProfile()).size();
   ASSERT_GE(before, 3u);
-  browser()->profile()->GetPrefs()->SetBoolean(
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
       ::prefs::kAllowDeletingBrowserHistory, false);
 
-  ClearHistory(browser()->profile(), base::Time(), base::Time::Max(),
+  ClearHistory(browser()->GetProfile(), base::Time(), base::Time::Max(),
                content::BrowsingDataRemover::DATA_TYPE_NO_CHECKS);
 
-  EXPECT_EQ(before, ReadVisits(browser()->profile()).size());  // policy-gated.
+  EXPECT_EQ(before, ReadVisits(browser()->GetProfile()).size());  // policy-gated.
 }
 
 }  // namespace

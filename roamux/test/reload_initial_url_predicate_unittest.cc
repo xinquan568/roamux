@@ -9,13 +9,21 @@
 
 #include "roamux/browser/tabs/reload_initial_url_command.h"
 
+#include <memory>
+#include <utility>
+
 #include "base/test/scoped_feature_list.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/test_tab_strip_model_delegate.h"
 #include "chrome/test/base/browser_with_test_window_test.h"
+#include "chrome/test/base/testing_profile.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/test/web_contents_tester.h"
 #include "roamux/browser/tabs/tab_initial_url_helper.h"
 #include "roamux/common/roamux_features.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -33,25 +41,39 @@ constexpr char kBlank[] = "about:blank";
 class ReloadInitialUrlPredicateTest : public BrowserWithTestWindowTest {
  public:
   void SetUp() override {
-    // kTabVisitNav must be pinned OFF here. It ships enabled, and patch 0020
-    // builds a TabVisitGestureWatcher in BrowserWindowFeatures::
-    // InitPostWindowConstruction; that watcher calls
-    // views::EventMonitor::CreateWindowMonitor, which CHECKs on a non-null
-    // native window. BrowserWithTestWindowTest's TestBrowserWindow has none, so
-    // leaving the flag at its default aborts every test in this fixture during
-    // Browser construction — before any test body runs.
     features_.InitWithFeatures(/*enabled=*/{features::kInitialUrl},
                                /*disabled=*/{features::kTabVisitNav});
     BrowserWithTestWindowTest::SetUp();
+    delegate_.SetBrowserWindowInterface(&browser_window_);
+    tab_strip_model_ = std::make_unique<TabStripModel>(&delegate_, profile());
+    ON_CALL(browser_window_, GetProfile())
+        .WillByDefault(testing::Return(profile()));
+    ON_CALL(std::as_const(browser_window_), GetProfile())
+        .WillByDefault(testing::Return(profile()));
+    ON_CALL(browser_window_, GetTabStripModel())
+        .WillByDefault(testing::Return(tab_strip_model_.get()));
+    ON_CALL(std::as_const(browser_window_), GetTabStripModel())
+        .WillByDefault(testing::Return(tab_strip_model_.get()));
+  }
+
+  void TearDown() override {
+    tab_strip_model_->CloseAllTabs();
+    tab_strip_model_.reset();
+    delegate_.SetBrowserWindowInterface(nullptr);
+    BrowserWithTestWindowTest::TearDown();
   }
 
  protected:
+  BrowserWindowInterface* browser() { return &browser_window_; }
+
   // Adds a tab and attaches the roam-11 helper to it, returning its contents.
   content::WebContents* AddTabWithHelper(const GURL& url) {
-    AddTab(browser(), url);
-    content::WebContents* contents =
-        browser()->tab_strip_model()->GetActiveWebContents();
+    std::unique_ptr<content::WebContents> wc =
+        content::WebContentsTester::CreateTestWebContents(profile(), nullptr);
+    content::WebContents* contents = wc.get();
+    tab_strip_model_->AppendWebContents(std::move(wc), /*foreground=*/true);
     TabInitialUrlHelper::MaybeCreateForWebContents(contents);
+    NavigateAndCommit(contents, url);
     return contents;
   }
 
@@ -60,6 +82,11 @@ class ReloadInitialUrlPredicateTest : public BrowserWithTestWindowTest {
   }
 
   base::test::ScopedFeatureList features_;
+  const ::tabs::TabModel::PreventFeatureInitializationForTesting
+      prevent_tab_feature_init_;
+  TestTabStripModelDelegate delegate_;
+  std::unique_ptr<TabStripModel> tab_strip_model_;
+  testing::NiceMock<MockBrowserWindowInterface> browser_window_;
 };
 
 // --- The agreement matrix: lifted predicate == Browser overload, active tab.
@@ -143,7 +170,7 @@ TEST_F(ReloadInitialUrlPredicateTest, AnswersForNonActiveTabs) {
   // A second tab, which becomes the active one, with no initial URL.
   content::WebContents* second = AddTabWithHelper(GURL(kBlank));
   ASSERT_NE(first, second);
-  ASSERT_EQ(second, browser()->tab_strip_model()->GetActiveWebContents());
+  ASSERT_EQ(second, browser()->GetTabStripModel()->GetActiveWebContents());
 
   // The Browser overload can only see the active tab...
   EXPECT_FALSE(CanReloadInitialUrl(browser()));

@@ -15,7 +15,15 @@ diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index 8efc130..92bc1c1 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -673,7 +673,13 @@ if (!is_android) {
+@@ -300,6 +300,7 @@ if (!is_android) {
+     deps = [
+       ":browser_actions",
+       ":browser_command_controller",
++      ":browser_command_controller_impl",
+       ":browser_commands",
+       ":browser_select_file_dialog_controller",
+       ":browser_window_header",
+@@ -673,7 +674,13 @@ if (!is_android) {
    }
  
    source_set("browser_command_controller_impl") {
@@ -89,3 +97,50 @@ index 7182077..5124aa8 100644
      {IDC_ZOOM_NORMAL, ui::EF_COMMAND_DOWN, ui::VKEY_0},
      {IDC_HOME, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_H},
      {IDC_BACK, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_4},
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index 04e31117fc..c9f3d2fd50 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -290,6 +290,8 @@
+   E(kActionShowPaymentsChurnedUsersBubble) \
+   /*Contextual Tasks*/ \
+   E(kActionContextualTasksCloseSidePanel) \
++  /*Roamux*/ \
++  E(kActionRoamuxReloadInitialUrl, IDC_RELOAD_INITIAL_URL) \
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ #define CHROME_PLATFORM_SPECIFIC_ACTION_IDS \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 66af63af26..4192ee3626 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -249,6 +249,7 @@
+ #include "components/vector_icons/vector_icons.h"
+ #include "components/webapps/browser/installable/installable_metrics.h"
+ #include "printing/buildflags/buildflags.h"
++#include "roamux/browser/tabs/reload_initial_url_command.h"
+ #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
+ #include "ui/accessibility/accessibility_features.h"
+ #include "ui/actions/actions.h"
+@@ -1394,6 +1395,21 @@ void BrowserActions::InitializeChromeMenuActions() {
+               ui::kColorIcon))
+           .Build());
+ 
++  // Roamux (roam-12, roam-25, roam-214, roam-269): register declarative
++  // ActionItems so CommandActionUpdater supports and dispatches Roamux IDC_*
++  // commands when kUseActionsForBrowserCommands is active.
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                roamux::tabs::ReloadInitialUrl(bwi);
++              },
++              bwi))
++          .SetActionId(kActionRoamuxReloadInitialUrl)
++          .SetEnabled(false)
++          .Build());
++
+   if (organizer_panel::IsOrganizerPanelFeatureEnabled()) {
+     root_action_item_->AddChild(
+         actions::ActionItem::Builder(

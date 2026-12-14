@@ -54,12 +54,20 @@ views::View* FindViewByClassName(views::View* root, std::string_view name) {
   return nullptr;
 }
 
+views::View* FindHorizontalTabStripRegionView(views::View* root) {
+  if (views::View* hit =
+          FindViewByClassName(root, "HorizontalTabStripRegionView")) {
+    return hit;
+  }
+  return FindViewByClassName(root, "HorizontalTabStripRegionViewOld");
+}
+
 // Shared body: settle `placement`, assert the expected region is the visible
 // one, then write the upstream pref and assert NOTHING moved and no
 // mode-change notification was emitted.
 class ModeNotifyTestBase : public roamux::test::RoamuxBrowserTest {
  protected:
-  PrefService* prefs() { return browser()->profile()->GetPrefs(); }
+  PrefService* prefs() { return browser()->GetProfile()->GetPrefs(); }
 
   BrowserView* browser_view() {
     return BrowserView::GetBrowserViewForBrowser(browser());
@@ -74,7 +82,7 @@ class ModeNotifyTestBase : public roamux::test::RoamuxBrowserTest {
   }
 
   views::View* horizontal_region() {
-    return FindViewByClassName(browser_view(), "HorizontalTabStripRegionView");
+    return FindHorizontalTabStripRegionView(browser_view());
   }
 
   void SettleLayout() {

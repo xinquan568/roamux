@@ -20,7 +20,7 @@
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "components/saved_tab_groups/public/saved_tab_group.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
-#include "chrome/browser/ui/browser_finder.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -72,7 +72,7 @@ class RoamuxBookmarkSubfolderGroupsTest
 
   void SetUpOnMainThread() override {
     InProcessBrowserTest::SetUpOnMainThread();
-    model_ = BookmarkModelFactory::GetForBrowserContext(browser()->profile());
+    model_ = BookmarkModelFactory::GetForBrowserContext(browser()->GetProfile());
     bookmarks::test::WaitForBookmarkModelToLoad(model_);
     g_prompt_count = 0;
     g_prompt_answer = true;
@@ -105,10 +105,10 @@ class RoamuxBookmarkSubfolderGroupsTest
 
   std::unique_ptr<BookmarkContextMenuController> MenuFor(
       const BookmarkNode* node,
-      Browser* in_browser = nullptr) {
-    Browser* b = in_browser ? in_browser : browser();
+      BrowserWindowInterface* in_browser = nullptr) {
+    BrowserWindowInterface* b = in_browser ? in_browser : browser();
     return std::make_unique<BookmarkContextMenuController>(
-        gfx::NativeWindow(), /*delegate=*/nullptr, b, b->profile(),
+        gfx::NativeWindow(), /*delegate=*/nullptr, b, b->GetProfile(),
         BookmarkLaunchLocation::kAttachedBar,
         std::vector<raw_ptr<const BookmarkNode, VectorExperimental>>{node},
         /*can_paste=*/false);
@@ -129,7 +129,8 @@ class RoamuxBookmarkSubfolderGroupsTest
                  : std::u16string();
   }
 
-  Browser* ExecuteAndWaitForBrowser(BookmarkContextMenuController& controller) {
+  BrowserWindowInterface* ExecuteAndWaitForBrowser(
+      BookmarkContextMenuController& controller) {
     ui_test_utils::BrowserCreatedObserver observer;
     controller.ExecuteCommand(
         IDC_ROAMUX_BOOKMARK_BAR_OPEN_SUBFOLDERS_AS_TAB_GROUPS, 0);
@@ -174,10 +175,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsTest,
   auto menu = MenuFor(parent);
   ASSERT_TRUE(HasSubfolderItem(*menu));
 
-  const size_t browsers_before = chrome::GetTotalBrowserCount();
-  Browser* opened = ExecuteAndWaitForBrowser(*menu);
+  const size_t browsers_before = GlobalBrowserCollection::GetInstance()->GetSize();
+  BrowserWindowInterface* opened = ExecuteAndWaitForBrowser(*menu);
   ASSERT_NE(nullptr, opened);
-  EXPECT_EQ(browsers_before + 1, chrome::GetTotalBrowserCount());
+  EXPECT_EQ(browsers_before + 1, GlobalBrowserCollection::GetInstance()->GetSize());
 
   TabStripModel* tabs = opened->tab_strip_model();
   EXPECT_EQ(3, tabs->count());  // a1, a2, m1 — never direct.test
@@ -218,7 +219,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsTest,
   }
   auto menu = MenuFor(parent);
   ASSERT_TRUE(HasSubfolderItem(*menu));
-  Browser* opened = ExecuteAndWaitForBrowser(*menu);
+  BrowserWindowInterface* opened = ExecuteAndWaitForBrowser(*menu);
   ASSERT_NE(nullptr, opened);
 
   TabGroupModel* groups = opened->tab_strip_model()->group_model();
@@ -249,44 +250,36 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsTest,
 
   // Declined: no window opens, exactly one prompt with the production text.
   g_prompt_answer = false;
-  const size_t browsers_before = chrome::GetTotalBrowserCount();
+  const size_t browsers_before = GlobalBrowserCollection::GetInstance()->GetSize();
   menu->ExecuteCommand(IDC_ROAMUX_BOOKMARK_BAR_OPEN_SUBFOLDERS_AS_TAB_GROUPS,
                        0);
   EXPECT_EQ(1u, g_prompt_count);
   EXPECT_EQ(l10n_util::GetStringFUTF16(IDS_BOOKMARK_BAR_SHOULD_OPEN_ALL, u"15"),
             PromptMessageForTesting());
-  EXPECT_EQ(browsers_before, chrome::GetTotalBrowserCount());
+  EXPECT_EQ(browsers_before, GlobalBrowserCollection::GetInstance()->GetSize());
 
   // Accepted: one more prompt, and the window opens.
   g_prompt_answer = true;
   g_prompt_count = 0;
-  Browser* opened = ExecuteAndWaitForBrowser(*menu);
+  BrowserWindowInterface* opened = ExecuteAndWaitForBrowser(*menu);
   ASSERT_NE(nullptr, opened);
   EXPECT_EQ(1u, g_prompt_count);
 
   const BookmarkNode* parent = BuildIssueTree();  // 3 links total
   auto small = MenuFor(parent);
   g_prompt_count = 0;
-  Browser* opened2 = ExecuteAndWaitForBrowser(*small);
+  BrowserWindowInterface* opened2 = ExecuteAndWaitForBrowser(*small);
   ASSERT_NE(nullptr, opened2);
   EXPECT_EQ(0u, g_prompt_count);
 }
 
-// B7 (decision 8): with the conversion feature ENABLED and the clicked
-// folder GENUINELY connected to a saved tab group, execution still creates
-// fresh groups, completes without any dialog (no interaction needed; the
-// prompt seam stays at zero), and leaves the saved group untouched.
+// B7 (decision 8): with the clicked folder GENUINELY connected to a saved tab
+// group (M159 retired the kBookmarkTabGroupConversion feature flag — the
+// conversion flow is always enabled), execution still creates fresh groups,
+// completes without any dialog (no interaction needed; the prompt seam stays at
+// zero), and leaves the saved group untouched.
 class RoamuxBookmarkSubfolderGroupsConversionTest
-    : public RoamuxBookmarkSubfolderGroupsTest {
- public:
-  RoamuxBookmarkSubfolderGroupsConversionTest() {
-    conversion_features_.InitAndEnableFeature(
-        ::features::kBookmarkTabGroupConversion);
-  }
-
- private:
-  base::test::ScopedFeatureList conversion_features_;
-};
+    : public RoamuxBookmarkSubfolderGroupsTest {};
 
 IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsConversionTest,
                        FreshGroupsNoConversionDialog) {
@@ -296,7 +289,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsConversionTest,
   // (SavedTabGroup.bookmark_node_id == folder uuid).
   tab_groups::TabGroupSyncService* sync_service =
       tab_groups::TabGroupSyncServiceFactory::GetForProfile(
-          browser()->profile());
+          browser()->GetProfile());
   ASSERT_NE(nullptr, sync_service);
   tab_groups::SavedTabGroup saved(u"Connected",
                                   tab_groups::TabGroupColorId::kGrey, {},
@@ -317,7 +310,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsConversionTest,
 
   auto menu = MenuFor(parent);
   ASSERT_TRUE(HasSubfolderItem(*menu));
-  Browser* opened = ExecuteAndWaitForBrowser(*menu);
+  BrowserWindowInterface* opened = ExecuteAndWaitForBrowser(*menu);
   ASSERT_NE(nullptr, opened);
   EXPECT_EQ(0u, g_prompt_count);
   EXPECT_EQ(2u,
@@ -345,9 +338,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsTest,
   auto url_menu = MenuFor(url_node);
   EXPECT_FALSE(HasSubfolderItem(*url_menu));
 
-  Browser* b = browser();
+  BrowserWindowInterface* b = browser();
   BookmarkContextMenuController multi(
-      gfx::NativeWindow(), /*delegate=*/nullptr, b, b->profile(),
+      gfx::NativeWindow(), /*delegate=*/nullptr, b, b->GetProfile(),
       BookmarkLaunchLocation::kAttachedBar,
       std::vector<raw_ptr<const BookmarkNode, VectorExperimental>>{
           parent->children()[1].get(), parent->children()[2].get()},
@@ -367,7 +360,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsTest,
 // B8a (confinement): the row is absent in an OTR browser.
 IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsTest, RowAbsentInOTR) {
   const BookmarkNode* parent = BuildIssueTree();
-  Browser* otr = CreateIncognitoBrowser();
+  BrowserWindowInterface* otr = CreateIncognitoBrowser();
   auto menu = MenuFor(parent, otr);
   EXPECT_FALSE(HasSubfolderItem(*menu));
 }
@@ -376,7 +369,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsTest, RowAbsentInOTR) {
 IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsTest,
                        RowAbsentUnderForcedIncognito) {
   const BookmarkNode* parent = BuildIssueTree();
-  browser()->profile()->GetPrefs()->SetInteger(
+  browser()->GetProfile()->GetPrefs()->SetInteger(
       policy::policy_prefs::kIncognitoModeAvailability,
       static_cast<int>(policy::IncognitoModeAvailability::kForced));
   auto menu = MenuFor(parent);
@@ -398,7 +391,7 @@ class RoamuxBookmarkSubfolderGroupsFlagOffTest
 IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsFlagOffTest,
                        RowAbsentWhenFlagOff) {
   BookmarkModel* model =
-      BookmarkModelFactory::GetForBrowserContext(browser()->profile());
+      BookmarkModelFactory::GetForBrowserContext(browser()->GetProfile());
   bookmarks::test::WaitForBookmarkModelToLoad(model);
   const BookmarkNode* parent =
       model->AddFolder(model->bookmark_bar_node(), 0, u"P");
@@ -407,7 +400,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxBookmarkSubfolderGroupsFlagOffTest,
 
   BookmarkContextMenuController controller(
       gfx::NativeWindow(), /*delegate=*/nullptr, browser(),
-      browser()->profile(), BookmarkLaunchLocation::kAttachedBar,
+      browser()->GetProfile(), BookmarkLaunchLocation::kAttachedBar,
       std::vector<raw_ptr<const BookmarkNode, VectorExperimental>>{parent},
       /*can_paste=*/false);
   EXPECT_FALSE(controller.menu_model()

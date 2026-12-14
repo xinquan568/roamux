@@ -169,19 +169,25 @@ test("roamux_browser_unittests") {
     "//chrome/browser",
 
     # roam-268: UNCONDITIONAL. reload_initial_url_command.cc is compiled into
-    # //chrome/browser/ui by patch 0010, so the predicate suite needs this edge
-    # in every configuration — not only under roamux_enable_sparkle, where it
-    # used to be added as a side effect of the roam-160 native-row adapter.
-    "//chrome/browser/ui",
+    # //chrome/browser/ui:browser_command_controller_impl by patch 0010, so the
+    # predicate suite needs this edge in every configuration — not only under
+    # roamux_enable_sparkle.
+    "//chrome/browser/ui:browser_command_controller_impl",
+    "//chrome/browser/ui/webui/help",
 
     # roam-282: direct declarations for the headers the three importer tests include (gn check);
     # test_support_unit already pulls //chrome/test:test_support and, through it, //chrome/utility.
     "//chrome/browser/importer:impl",
+    "//chrome/browser/password_manager:test_support",
+    "//chrome/browser/ui/browser_window/test:test_support",
+    "//chrome/browser/ui/tabs:test_support",
     "//chrome/common/importer",
     "//chrome/common/importer:interfaces",
     "//chrome/common/importer:test_support",
     "//chrome/test:test_support",
     "//chrome/test:test_support_unit",
+    "//chrome/test/base:browser_with_test_window_test",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
 
     # roam-320: the session-rebuild reader test builds the uid helper through a
     # MockTabInterface and compares against commands built with the sessions API.
@@ -222,12 +228,9 @@ test("roamux_browser_unittests") {
     configs += [ "//roamux/app:sparkle_test_rpath" ]
 
     # roam-160: the native-row VersionUpdater adapter + its suite. The adapter
-    # is a roamux-owned file compiled into the upstream owner of
-    # version_updater_mac.mm in production (patch 0040); here it compiles with
-    # its tests against the pure seam.
+    # is compiled into //chrome/browser/ui/webui/help (patch 0040), which is a
+    # source_set linked above; only the test files belong in sources here.
     sources += [
-      "browser/updates/roamux_version_updater.cc",
-      "browser/updates/roamux_version_updater.h",
       "test/roamux_version_updater_unittest.cc",
 
       # roam-287: the process-wide SparkleOwner + its SPUUserDriver conformer,
@@ -324,8 +327,13 @@ test("roamux_browsertests") {
     # explicit for `gn check`.
     "//chrome/browser/feedback",
     "//chrome/browser/importer:impl",
-    "//chrome/browser/ui",
-    "//chrome/test:browser_tests_runner",
+    "//chrome/browser/password_manager:test_support_ui",
+    "//chrome/browser/ui:browser_command_controller",
+    "//chrome/browser/ui:browser_command_controller_impl",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/views/profiles:profile_picker_test_base",
+    "//chrome/test/base:browser_tests_runner",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
     "//components/keyed_service/content",

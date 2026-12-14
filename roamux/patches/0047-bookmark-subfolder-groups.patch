@@ -271,7 +271,7 @@ index 8c5fff9..9e45f11 100644
    ShowUI();
  
 diff --git a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc
-index 334245a..af5cc1c 100644
+index 334245ab83..98fdc20fcf 100644
 --- a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc
 +++ b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc
 @@ -65,6 +65,7 @@
@@ -282,7 +282,7 @@ index 334245a..af5cc1c 100644
  #include "ui/base/l10n/l10n_util.h"
  #include "ui/base/mojom/window_open_disposition.mojom.h"
  #include "ui/base/window_open_disposition_utils.h"
-@@ -751,6 +752,30 @@ void BookmarksPageHandler::SetViewType(side_panel::mojom::ViewType view_type) {
+@@ -751,6 +752,31 @@ void BookmarksPageHandler::SetViewType(side_panel::mojom::ViewType view_type) {
    }
  }
  
@@ -295,9 +295,10 @@ index 334245a..af5cc1c 100644
 +  const bookmarks::BookmarkNode* folder =
 +      roamux::ResolveSidePanelFolderForMenus(
 +          bookmark_merged_surface_->bookmark_model(), folder_id);
-+  Browser* browser = browser_window_interface_->GetBrowserForMigrationOnly();
 +  std::move(callback).Run(roamux::GetQualifyingSubfolderCountForMenus(
-+      browser ? browser->profile() : nullptr, folder));
++      browser_window_interface_ ? browser_window_interface_->GetProfile()
++                                : nullptr,
++      folder));
 +}
 +
 +void BookmarksPageHandler::ExecuteRoamuxOpenSubfolderGroups(
@@ -305,7 +306,7 @@ index 334245a..af5cc1c 100644
 +  // Roamux (roam-220, patch 0047): untrusted renderer input — checked
 +  // resolution + full browser-side revalidation immediately before acting.
 +  roamux::ValidateAndOpenSubfolderGroups(
-+      browser_window_interface_->GetBrowserForMigrationOnly(),
++      browser_window_interface_.get(),
 +      roamux::ResolveSidePanelFolderForMenus(
 +          bookmark_merged_surface_->bookmark_model(), folder_id));
 +}
@@ -363,7 +364,7 @@ index 512da64..d048f2f 100644
 +    powerBookmarksContextMenu.showAtPosition(
 +        new MouseEvent('click'), selection, false, false, false, 1);
 +
-+    await waitAfterNextRender(powerBookmarksContextMenu);
++    await microtasksFinished();
 +
 +    const menuItems = Array.from(
 +        powerBookmarksContextMenu.shadowRoot.querySelectorAll<HTMLElement>(
@@ -385,7 +386,7 @@ index 512da64..d048f2f 100644
 +    powerBookmarksContextMenu.showAtPosition(
 +        new MouseEvent('click'), selection, false, false, false, 1);
 +
-+    await waitAfterNextRender(powerBookmarksContextMenu);
++    await microtasksFinished();
 +
 +    const menuItems = Array.from(
 +        powerBookmarksContextMenu.shadowRoot.querySelectorAll<HTMLElement>(

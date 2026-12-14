@@ -46,7 +46,7 @@ class RoamuxTabUidTest : public roamux::test::RoamuxBrowserTest {
 
  protected:
   tabs::TabUidService* service() {
-    return tabs::TabUidServiceFactory::GetForProfile(browser()->profile());
+    return tabs::TabUidServiceFactory::GetForProfile(browser()->GetProfile());
   }
 
   std::string UidOfTabAt(int index) {
@@ -113,7 +113,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabUidTest, LiveCollisionRestamps) {
 
   // Craft a "restored" tab carrying a uid that is ALREADY live (§6.9 startup
   // collision), driving the real hand-off + attach path.
-  content::WebContents::CreateParams create_params(browser()->profile());
+  content::WebContents::CreateParams create_params(browser()->GetProfile());
   std::unique_ptr<content::WebContents> web_contents =
       content::WebContents::Create(create_params);
   tabs::TabUidTabHelper::SetPendingRestoredUid(
@@ -129,9 +129,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabUidTest, LiveCollisionRestamps) {
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxTabUidTest, OtrIsIsolatedAndUnpersisted) {
-  Browser* incognito = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito = CreateIncognitoBrowser();
   tabs::TabUidService* otr_service =
-      tabs::TabUidServiceFactory::GetForProfile(incognito->profile());
+      tabs::TabUidServiceFactory::GetForProfile(incognito->GetProfile());
   ASSERT_NE(nullptr, otr_service);
   EXPECT_NE(service(), otr_service) << "OTR must not redirect (D5)";
 
@@ -149,7 +149,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabUidTest, OtrIsIsolatedAndUnpersisted) {
 IN_PROC_BROWSER_TEST_F(RoamuxTabUidTest, DiscardKeepsTheSameUid) {
   // A background tab (the active tab cannot be discarded).
   ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
-      browser(), GURL("about:blank"), WindowOpenDisposition::NEW_BACKGROUND_TAB,
+      browser(), GURL("about:blank"), WindowOpenDisposition::kNewBackgroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
   ASSERT_EQ(2, browser()->tab_strip_model()->count());
   const std::string uid = UidOfTabAt(1);
@@ -223,7 +223,7 @@ class RoamuxTabUidRebuildTest : public roamux::test::RoamuxBrowserTest {
     host_resolver()->AddRule("*", "127.0.0.1");
     ASSERT_TRUE(embedded_test_server()->Start());
     SessionStartupPref::SetStartupPref(
-        browser()->profile(), SessionStartupPref(SessionStartupPref::LAST));
+        browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
     InProcessBrowserTest::SetUpOnMainThread();
   }
 
@@ -231,7 +231,7 @@ class RoamuxTabUidRebuildTest : public roamux::test::RoamuxBrowserTest {
   // The profile directory survives between a PRE_ test and its twin; a process
   // temp dir does not.
   base::FilePath ExpectedUidPath() {
-    return browser()->profile()->GetPath().AppendASCII("roam320-expected-uid");
+    return browser()->GetProfile()->GetPath().AppendASCII("roam320-expected-uid");
   }
 
   void WriteExpectedUid(const std::string& uid) {
@@ -265,7 +265,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabUidRebuildTest, PRE_RebuildKeepsTabUid) {
   // ran while the window id was invalid and was dropped by the tracking guard,
   // so without this the post-restart assertion would not be about the rebuild.
   SessionService* session_service =
-      SessionServiceFactory::GetForProfile(browser()->profile());
+      SessionServiceFactory::GetForProfile(browser()->GetProfile());
   ASSERT_TRUE(session_service);
   const SessionID window_id =
       sessions::SessionTabHelper::IdForWindowContainingTab(contents);
@@ -275,7 +275,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabUidRebuildTest, PRE_RebuildKeepsTabUid) {
   session_service->AddTabExtraData(
       window_id, tab_id, tabs::TabUidTabHelper::kExtraDataKey, uid);
 
-  ForceSessionRebuildForUidTest(browser()->profile());
+  ForceSessionRebuildForUidTest(browser()->GetProfile());
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxTabUidRebuildTest, RebuildKeepsTabUid) {

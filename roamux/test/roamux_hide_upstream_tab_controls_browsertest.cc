@@ -14,6 +14,7 @@
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/tabs/tab_menu_model.h"
+#include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -60,7 +61,8 @@ class StubMenuDelegate : public ui::SimpleMenuModel::Delegate {
   void ExecuteCommand(int, int) override {}
 };
 
-BrowserTabStripController* ProductionTabStripController(Browser* browser) {
+BrowserTabStripController* ProductionTabStripController(
+    BrowserWindowInterface* browser) {
   BrowserView* const view = BrowserView::GetBrowserViewForBrowser(browser);
   if (!view || !view->horizontal_tab_strip_for_testing()) {
     return nullptr;
@@ -80,7 +82,7 @@ class RoamuxHideUpstreamMenusTest : public roamux::test::RoamuxBrowserTest {
 
  protected:
   void SetLeftPlacement() {
-    browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
+    browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
   }
 
   base::test::ScopedFeatureList features_;
@@ -92,8 +94,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxHideUpstreamMenusTest,
   BrowserTabStripController* const controller =
       ProductionTabStripController(browser());
   ASSERT_TRUE(controller);
-  TabContextMenuController ctx(0, controller);
-  TabMenuModel model(&ctx, browser()->GetFeatures().tab_menu_model_delegate(),
+  TabContextMenuController ctx(
+      browser()->GetTabStripModel()->GetTabAtIndex(0)->GetHandle(), controller);
+  TabMenuModel model(&ctx, TabMenuModelDelegate::From(browser()),
                      browser()->tab_strip_model(), 0);
 
   EXPECT_FALSE(MenuHasCommand(&model, TabStripModel::CommandToggleVertical));
@@ -136,7 +139,7 @@ class RoamuxHideUpstreamMenusFlagOffTest
 IN_PROC_BROWSER_TEST_F(RoamuxHideUpstreamMenusFlagOffTest,
                        UpstreamTogglesPresentStock) {
   // Upstream vertical tabs displayed via the upstream pref (roamux flag off).
-  browser()->profile()->GetPrefs()->SetBoolean(::prefs::kVerticalTabsEnabled,
+  browser()->GetProfile()->GetPrefs()->SetBoolean(::prefs::kVerticalTabsEnabled,
                                                true);
   StubMenuDelegate delegate;
   ToolsMenuModel tools(&delegate, browser());
@@ -151,8 +154,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxHideUpstreamMenusFlagOffTest,
   BrowserTabStripController* const controller =
       ProductionTabStripController(browser());
   ASSERT_TRUE(controller);
-  TabContextMenuController ctx(0, controller);
-  TabMenuModel model(&ctx, browser()->GetFeatures().tab_menu_model_delegate(),
+  TabContextMenuController ctx(
+      browser()->GetTabStripModel()->GetTabAtIndex(0)->GetHandle(), controller);
+  TabMenuModel model(&ctx, TabMenuModelDelegate::From(browser()),
                      browser()->tab_strip_model(), 0);
   EXPECT_TRUE(MenuHasCommand(&model, TabStripModel::CommandToggleVertical));
 }

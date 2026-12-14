@@ -59,7 +59,7 @@ index 5fa6538..93c3869 100644
 +// trailing edge.
 +bool RoamuxOnLogicalTrailingEdge(const BrowserView* browser_view) {
 +  return roamux::IsVerticalTabStripOnLogicalTrailingEdge(
-+      browser_view->browser()->profile()->GetPrefs(), base::i18n::IsRTL());
++      browser_view->browser()->GetProfile()->GetPrefs(), base::i18n::IsRTL());
 +}
 +
  // Shadow is used in expand-on-hover mode. Shadow radius and opacity are dynamic
@@ -75,7 +75,7 @@ index 5fa6538..93c3869 100644
 +  // Roamux (roam-228, patch 0058): the grab handle belongs on the edge FACING
 +  // THE WEB CONTENT in LOCAL coordinates.
 +  resize_area_->SetBoundsRect(
-+      gfx::Rect(RoamuxOnLogicalTrailingEdge(browser_view_)
++      gfx::Rect(RoamuxOnLogicalTrailingEdge(browser_view())
 +                    ? 0
 +                    : width() - resize_area_width_,
 +                0, resize_area_width_, height()));
@@ -104,7 +104,7 @@ index 5fa6538..93c3869 100644
    }
    bool previously_collapsed = target_collapse_state_.collapsed;
 +  // Roamux (roam-228, patch 0058): invert logical drag delta for trailing dock.
-+  if (RoamuxOnLogicalTrailingEdge(browser_view_)) {
++  if (RoamuxOnLogicalTrailingEdge(browser_view())) {
 +    resize_amount = -resize_amount;
 +  }
    const int proposed_width = starting_width_on_resize_.value() + resize_amount;

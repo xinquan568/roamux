@@ -175,7 +175,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsTest,
         select.dispatchEvent(new Event('change'));
         return 'ok';
   )")));
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   // settings_private writes are async over the extension API; poll (bounded).
   for (int i = 0; i < 1000 && prefs->GetInteger(prefs::kTabStripPosition) != 1;
        ++i) {
@@ -301,7 +301,7 @@ class RoamuxSubTogglesTest : public roamux::test::RoamuxBrowserTest {
 IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest,
                        HiddenForHorizontalShownForVerticalLive) {
   content::WebContents* web_contents = NavigateToAppearance();
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
 
   // Top: sub-toggles hidden (present in DOM but not visible).
   prefs->SetInteger(prefs::kTabStripPosition, 0);
@@ -327,7 +327,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest, TogglesRoundTripUpstreamPrefs) {
   content::WebContents* web_contents = NavigateToAppearance();
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   prefs->SetInteger(prefs::kTabStripPosition, 2);  // Left.
   ASSERT_EQ(true,
             content::EvalJs(web_contents, WaitForVisibleIdScript(
@@ -351,13 +351,21 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest, TogglesRoundTripUpstreamPrefs) {
       )",
                                                             id.c_str()));
   };
+  // M159 registers kVerticalTabsExpandOnHoverEnabled with default=true; assert
+  // the click toggles whatever the initial value is so the test proves the
+  // Settings toggle round-trips the upstream pref regardless of default.
+  const bool hover_before =
+      prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled);
   EXPECT_EQ("ok", click("roamuxExpandOnHover"));
-  for (int i = 0; i < 1000 && !prefs->GetBoolean(
-                                  ::prefs::kVerticalTabsExpandOnHoverEnabled);
+  for (int i = 0;
+       i < 1000 &&
+       prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled) ==
+           hover_before;
        ++i) {
     base::RunLoop().RunUntilIdle();
   }
-  EXPECT_TRUE(prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled));
+  EXPECT_EQ(!hover_before,
+            prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled));
 
   EXPECT_EQ("ok", click("roamuxShowOrganizer"));
   for (int i = 0;
@@ -390,7 +398,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesGuardOffTest,
       browser()->tab_strip_model()->GetActiveWebContents();
   EXPECT_EQ(true,
             content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
-  browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
+  browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
   // Proves the upstream showEverythingMenuToggle_() guard is preserved.
   EXPECT_EQ(true,
             content::EvalJs(web_contents, WaitUntilHiddenIdScript(

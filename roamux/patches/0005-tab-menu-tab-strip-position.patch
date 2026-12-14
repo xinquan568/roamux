@@ -109,3 +109,14 @@ index d0e6a24..947007b 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
    if (extensions::ContextMenuMatcher::IsExtensionsCustomCommandId(command_id)) {
      if (tab_menu_model_ && tab_menu_model_->extension_items()) {
+@@ -124,5 +149,10 @@ void TabContextMenuController::ExecuteCommand(int command_id, int event_flags) {
+ bool TabContextMenuController::GetAcceleratorForCommandId(
+     int command_id,
+     ui::Accelerator* accelerator) const {
++  // Roamux (roam-181, roam-194): see IsCommandIdChecked.
++  if (roamux::tabs::IsTabStripPositionCommandId(command_id) ||
++      roamux::tabs::IsInitialUrlCommandId(command_id)) {
++    return false;
++  }
+   return delegate_->GetContextMenuAccelerator(command_id, accelerator);
+ }

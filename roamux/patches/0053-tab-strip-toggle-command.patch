@@ -62,3 +62,44 @@ index f05c3a5..914c73d 100644
  #if BUILDFLAG(IS_CHROMEOS)
    command_updater_->UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
    command_updater_->UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -294,6 +294,7 @@
+   E(kActionRoamuxReloadInitialUrl, IDC_RELOAD_INITIAL_URL) \
+   E(kActionRoamuxTabVisitBack, IDC_TAB_VISIT_BACK) \
+   E(kActionRoamuxTabVisitForward, IDC_TAB_VISIT_FORWARD) \
++  E(kActionRoamuxToggleTabStrip, IDC_ROAMUX_TOGGLE_TAB_STRIP) \
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ #define CHROME_PLATFORM_SPECIFIC_ACTION_IDS \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -250,6 +250,7 @@
+ #include "printing/buildflags/buildflags.h"
+ #include "roamux/browser/tab_visit/tab_visit_command.h"
+ #include "roamux/browser/tabs/reload_initial_url_command.h"
++#include "roamux/browser/ui/views/tabs/tab_strip_toggle_command.h"
+ #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
+ #include "ui/accessibility/accessibility_features.h"
+ #include "ui/actions/actions.h"
+@@ -1432,6 +1433,18 @@ void BrowserActions::InitializeChromeMenuActions() {
+           .SetEnabled(false)
+           .Build());
+ 
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                roamux::tabs_toggle::ToggleTabStrip(bwi);
++              },
++              bwi))
++          .SetActionId(kActionRoamuxToggleTabStrip)
++          .SetEnabled(false)
++          .Build());
++
+   if (organizer_panel::IsOrganizerPanelFeatureEnabled()) {
+     root_action_item_->AddChild(
+         actions::ActionItem::Builder(

@@ -47,8 +47,9 @@ struct RoamuxTabStripSignalHooks {
   base::RepeatingCallback<void(VerticalTabStripRegionView*)> region_created;
   base::RepeatingCallback<void(VerticalTabStripRegionView*)> region_destroyed;
 };
-void SetSignalHooks(Browser* browser, RoamuxTabStripSignalHooks hooks);
-void ClearSignalHooks(Browser* browser);
+void SetSignalHooks(BrowserWindowInterface* browser,
+                    RoamuxTabStripSignalHooks hooks);
+void ClearSignalHooks(BrowserWindowInterface* browser);
 
 }  // namespace roamux::tabs_toggle
 
@@ -58,12 +59,12 @@ namespace roamux {
 // No-ops when no hooks are installed for the browser (flag off, or
 // 0053-only builds).
 void OnVerticalTabStripRegionViewCreated(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     VerticalTabStripRegionView* region_view);
 void OnVerticalTabStripRegionViewDestroyed(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     VerticalTabStripRegionView* region_view);
-void OnVerticalTabStripMenuCommandExecuted(Browser* browser);
+void OnVerticalTabStripMenuCommandExecuted(BrowserWindowInterface* browser);
 void OnVerticalTabStripUserActivation(const BrowserWindowInterface* browser);
 
 }  // namespace roamux

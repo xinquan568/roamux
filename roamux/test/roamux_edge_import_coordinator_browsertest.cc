@@ -81,7 +81,7 @@ class RoamuxEdgeImportCoordinatorTestBase
     return browser()->tab_strip_model()->GetActiveWebContents();
   }
   content::StoragePartition* partition() {
-    return browser()->profile()->GetDefaultStoragePartition();
+    return browser()->GetProfile()->GetDefaultStoragePartition();
   }
   base::FilePath EdgeDefaultDir(const base::FilePath& app_data_root) {
     return app_data_root.Append(FILE_PATH_LITERAL("Microsoft Edge"))
@@ -124,7 +124,7 @@ class RoamuxEdgeImportCoordinatorTestBase
     ASSERT_TRUE(probe.found)
         << "localStorage seed not readable from the snapshot (missing or "
            "unreadable)."
-        << "\n  live=" << browser()->profile()->GetPath()
+        << "\n  live=" << browser()->GetProfile()->GetPath()
         << probe.Describe(snapshot_profile);
   }
 
@@ -133,7 +133,7 @@ class RoamuxEdgeImportCoordinatorTestBase
   void SnapshotEdge(const base::FilePath& app_data_root,
                     const std::string& last_version) {
     base::ScopedAllowBlockingForTesting allow_blocking;
-    const base::FilePath src = browser()->profile()->GetPath();
+    const base::FilePath src = browser()->GetProfile()->GetPath();
     const base::FilePath dst = EdgeDefaultDir(app_data_root);
     ASSERT_TRUE(base::CreateDirectory(dst));
     ASSERT_TRUE(base::CopyDirectory(
@@ -171,11 +171,11 @@ class RoamuxEdgeImportCoordinatorTestBase
 
   EdgeImportReport RunCoordinator(const base::FilePath& app_data_root,
                                   base::flat_set<EdgeCarrier> carriers) {
-    auto writer = base::MakeRefCounted<ProfileWriter>(browser()->profile());
+    auto writer = base::MakeRefCounted<ProfileWriter>(browser()->GetProfile());
     // roam-202: these fixtures build Default trees; the coordinator now takes
     // the selected source profile dir explicitly.
     RoamuxEdgeImportCoordinator coordinator(
-        app_data_root, EdgeDefaultDir(app_data_root), browser()->profile(),
+        app_data_root, EdgeDefaultDir(app_data_root), browser()->GetProfile(),
         std::move(writer), std::move(carriers),
         /*keychain_for_testing=*/nullptr);
     base::test::TestFuture<EdgeImportReport> future;

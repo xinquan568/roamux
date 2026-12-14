@@ -2,7 +2,7 @@
 #include "roamux/browser/tabs/reload_initial_url_command.h"
 
 #include "base/feature_list.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
@@ -14,12 +14,12 @@ namespace roamux::tabs {
 
 namespace {
 
-TabInitialUrlHelper* ActiveTabHelper(const Browser* browser) {
+TabInitialUrlHelper* ActiveTabHelper(const BrowserWindowInterface* browser) {
   if (!browser) {
     return nullptr;
   }
   content::WebContents* active =
-      browser->tab_strip_model()->GetActiveWebContents();
+      browser->GetTabStripModel()->GetActiveWebContents();
   return active ? TabInitialUrlHelper::FromWebContents(active) : nullptr;
 }
 
@@ -37,22 +37,22 @@ bool CanReloadInitialUrlForContents(content::WebContents* contents) {
          helper->initial_url().is_valid();
 }
 
-bool CanReloadInitialUrl(const Browser* browser) {
+bool CanReloadInitialUrl(const BrowserWindowInterface* browser) {
   // roam-268: the flag gate lives in the per-contents predicate above, so both
   // entry points gate identically and this lift stays behaviour-preserving.
   if (!browser) {
     return false;
   }
   return CanReloadInitialUrlForContents(
-      browser->tab_strip_model()->GetActiveWebContents());
+      browser->GetTabStripModel()->GetActiveWebContents());
 }
 
-void ReloadInitialUrl(Browser* browser) {
+void ReloadInitialUrl(BrowserWindowInterface* browser) {
   if (!CanReloadInitialUrl(browser)) {
     return;
   }
   content::WebContents* active =
-      browser->tab_strip_model()->GetActiveWebContents();
+      browser->GetTabStripModel()->GetActiveWebContents();
   content::NavigationController::LoadURLParams params(
       ActiveTabHelper(browser)->initial_url());
   params.transition_type = ui::PageTransitionFromInt(

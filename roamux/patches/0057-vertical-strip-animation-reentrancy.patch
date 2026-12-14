@@ -41,3 +41,17 @@ index e8b59e5..4918e29 100644
    }
  
    // Does the work of canceling the current animation.
+@@ -631,7 +644,12 @@ class BrowserAnimationController::GroupData : public gfx::AnimationDelegate {
+     }
+     PersistCurrentValues(params);
+     logger_.reset();
+-    animator_->Stop();
++    // Roamux (roam-221, patch 0057): animator_ is lazily created only when
++    // ShouldRenderRichAnimation() is true; re-entrant Start() during a non-rich
++    // synchronous kEnded notification cancels with a null animator_.
++    if (animator_) {
++      animator_->Stop();
++    }
+     Notify(BrowserAnimationUpdate::kCanceled);
+     current_motion_ = BrowserAnimationMotion();
+     return true;

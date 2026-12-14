@@ -101,7 +101,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxExternalOpenProfileTest,
 
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return ProfileHasTabWithUrl(&profile_b, url); }));
-  EXPECT_FALSE(ProfileHasTabWithUrl(browser()->profile(), url));
+  EXPECT_FALSE(ProfileHasTabWithUrl(browser()->GetProfile(), url));
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxExternalOpenProfileTest,
@@ -112,7 +112,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxExternalOpenProfileTest,
   OpenExternalUrl(url);
 
   ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return ProfileHasTabWithUrl(browser()->profile(), url); }));
+      [&]() { return ProfileHasTabWithUrl(browser()->GetProfile(), url); }));
 }
 
 // PRE_ pattern: profile B exists, carries restore state ("continue where you
@@ -128,7 +128,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxExternalOpenProfileTest,
 
   // Seed restore state: a committed tab in B's session plus "continue where
   // you left off" (SessionStartupPref::kPrefValueLast).
-  Browser* browser_b = CreateBrowser(&profile_b);
+  BrowserWindowInterface* browser_b = CreateBrowser(&profile_b);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser_b, GURL("data:text/html,roam213-seeded-session")));
   profile_b.GetPrefs()->SetInteger(::prefs::kRestoreOnStartup, 1);
@@ -214,7 +214,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxExternalOpenProfileFlagOffTest,
   OpenExternalUrl(url);
 
   ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return ProfileHasTabWithUrl(browser()->profile(), url); }));
+      [&]() { return ProfileHasTabWithUrl(browser()->GetProfile(), url); }));
   EXPECT_FALSE(ProfileHasTabWithUrl(&profile_b, url));
 }
 
