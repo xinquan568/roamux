@@ -125,10 +125,23 @@ void RoamuxProxyHandler::OnJavascriptAllowed() {
                                     base::Unretained(this)));
     }
   }
+  // M159 evaluates override-rule affiliation/device-management live via
+  // PolicyService rather than a pref, so observe provider updates too (mirroring
+  // upstream PrefProxyConfigTrackerImpl).
+  if (auto* connector = profile_->GetProfilePolicyConnector();
+      connector && connector->policy_service()) {
+    policy_service_observation_.Observe(connector->policy_service());
+  }
 }
 
 void RoamuxProxyHandler::OnJavascriptDisallowed() {
+  policy_service_observation_.Reset();
   pref_change_registrar_.RemoveAll();
+}
+
+void RoamuxProxyHandler::OnProviderUpdatePropagated(
+    policy::ConfigurationPolicyProvider* provider) {
+  OnProxyPrefsChanged();
 }
 
 base::DictValue RoamuxProxyHandler::GetStateForTesting() {

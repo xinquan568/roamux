@@ -12,15 +12,18 @@
 #include <string>
 
 #include "base/memory/raw_ptr.h"
+#include "base/scoped_observation.h"
 #include "base/values.h"
 #include "chrome/browser/ui/webui/settings/settings_page_ui_handler.h"
+#include "components/policy/core/common/policy_service.h"
 #include "components/prefs/pref_change_registrar.h"
 
 class Profile;
 
 namespace roamux {
 
-class RoamuxProxyHandler : public settings::SettingsPageUIHandler {
+class RoamuxProxyHandler : public settings::SettingsPageUIHandler,
+                           public policy::PolicyService::ProviderUpdateObserver {
  public:
   explicit RoamuxProxyHandler(Profile* profile);
   RoamuxProxyHandler(const RoamuxProxyHandler&) = delete;
@@ -51,8 +54,15 @@ class RoamuxProxyHandler : public settings::SettingsPageUIHandler {
   base::DictValue ResetToSystem();
   void OnProxyPrefsChanged();
 
+  // policy::PolicyService::ProviderUpdateObserver:
+  void OnProviderUpdatePropagated(
+      policy::ConfigurationPolicyProvider* provider) override;
+
   const raw_ptr<Profile> profile_;
   PrefChangeRegistrar pref_change_registrar_;
+  base::ScopedObservation<policy::PolicyService,
+                          policy::PolicyService::ProviderUpdateObserver>
+      policy_service_observation_{this};
 };
 
 }  // namespace roamux
