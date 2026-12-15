@@ -23,13 +23,17 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+#include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
+#include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
@@ -49,7 +53,6 @@
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/views/view.h"
-#include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
@@ -293,19 +296,42 @@ IN_PROC_BROWSER_TEST_P(RoamuxTabGroupDoubleClickTest,
   const base::TimeTicks t = base::TimeTicks::Now();
   Click(a_, t);
   Press(a_, t + base::Milliseconds(150), ui::EF_IS_DOUBLE_CLICK);
-  // In M159 vertical mode, ContinueDrag can detach group A out of this window's
-  // strip when the real OS cursor is outside the window (e.g. parked by a
-  // parallel shard). Track the header view so the release never dereferences
-  // null.
-  views::ViewTracker header_tracker(HeaderView(a_));
+  // In M159 vertical mode, ContinueDrag hit-tests via WindowFinder and can
+  // detach group A when a parallel shard's window occludes this window. Only
+  // dispatch release if group A's header is still valid in this strip, and
+  // cancel any remaining active TabDragController so TearDown/QuitBrowsers
+  // cannot hang waiting on a detached drag session.
   Drag(a_, t + base::Milliseconds(170));
-  if (views::View* header =
-          HeaderView(a_) ? HeaderView(a_) : header_tracker.view()) {
+  if (views::View* header = HeaderView(a_)) {
     ui::MouseEvent release(ui::EventType::kMouseReleased, gfx::Point(4, 4),
                            gfx::Point(4, 4), t + base::Milliseconds(190),
                            ui::EF_LEFT_MOUSE_BUTTON | ui::EF_IS_DOUBLE_CLICK,
                            ui::EF_LEFT_MOUSE_BUTTON);
     header->OnMouseReleased(release);
+  }
+  if (TabDragController::IsSystemDnDSessionRunning()) {
+    TabDragController::OnSystemDnDEnded();
+  }
+  if (TabDragController::IsActive()) {
+    TabDragController* active_controller = nullptr;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+        [&](BrowserWindowInterface* bwi) {
+          if (BrowserView* bv = BrowserView::GetBrowserViewForBrowser(bwi)) {
+            if (TabDragContext* ctx =
+                    bv->tab_strip_view()
+                        ? bv->tab_strip_view()->GetDragContext()
+                        : nullptr) {
+              if (TabDragController* ctrl = ctx->GetDragController()) {
+                active_controller = ctrl;
+                return false;
+              }
+            }
+          }
+          return true;
+        });
+    if (active_controller) {
+      active_controller->EndDrag(EndDragReason::kCancel);
+    }
   }
   Settle();
   EXPECT_FALSE(Collapsed(b_)) << "no bulk pass after a drag";

@@ -449,8 +449,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, FullscreenEntryUnpins) {
   // the tier-2 builder — the standing RoamuxFrameMatrixTest constraint.)
   // Re-park the cursor and use ToggleFullscreenModeAndWait so macOS Spaces
   // transitions settle cleanly under parallel browsertest shards.
+  // Clear both live and stored focus: FocusManager::ClearFocus() intentionally
+  // preserves stored_focused_view_, so if a parallel shard deactivated
+  // test_browser_ after Toggle(), entering fullscreen reactivates the window
+  // and restores focus back onto the strip's TabView (keeping expand-on-hover
+  // open via focus even after the pin lock drops).
   CGWarpMouseCursorPosition(CGPointMake(4000, 4000));
-  test_view()->GetFocusManager()->ClearFocus();
+  views::FocusManager* focus_manager = test_view()->GetFocusManager();
+  focus_manager->ClearFocus();
+  focus_manager->SetStoredFocusView(nullptr);
   ui_test_utils::ToggleFullscreenModeAndWait(test_browser());
   ASSERT_TRUE(base::test::RunUntil([&]() { return !IsPeekOpen(); }));
   ui_test_utils::ToggleFullscreenModeAndWait(test_browser());
