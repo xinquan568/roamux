@@ -1,17 +1,17 @@
 diff --git a/chrome/browser/signin/BUILD.gn b/chrome/browser/signin/BUILD.gn
-index 1bf5efe104..5484a68908 100644
+index 3550362..2a6b3d2 100644
 --- a/chrome/browser/signin/BUILD.gn
 +++ b/chrome/browser/signin/BUILD.gn
-@@ -202,6 +202,7 @@ source_set("impl") {
-     "//chrome/browser:browser_public_dependencies",
+@@ -211,6 +211,7 @@ source_set("impl") {
    ]
+   public_deps = [ ":signin" ]
    deps = [
 +    "//roamux/browser/signin",
+     "//base:i18n",
+     "//chrome/browser:browser_process_platform_part",
      "//chrome/browser:global_features",
-     "//chrome/browser/autofill",
-     "//chrome/browser/bookmarks",
 diff --git a/chrome/browser/signin/account_consistency_mode_manager.cc b/chrome/browser/signin/account_consistency_mode_manager.cc
-index f11db47c92..f2e160ea42 100644
+index 04b273a..0f7e9b6 100644
 --- a/chrome/browser/signin/account_consistency_mode_manager.cc
 +++ b/chrome/browser/signin/account_consistency_mode_manager.cc
 @@ -25,6 +25,7 @@
@@ -22,7 +22,7 @@ index f11db47c92..f2e160ea42 100644
  #include "google_apis/google_api_keys.h"
  
  #if BUILDFLAG(IS_CHROMEOS)
-@@ -122,8 +123,13 @@ AccountConsistencyModeManager::AccountConsistencyModeManager(Profile* profile)
+@@ -123,8 +124,13 @@ AccountConsistencyModeManager::AccountConsistencyModeManager(Profile* profile)
    PrefService* prefs = profile_->GetPrefs();
    // Propagate settings changes from the previous launch to the signin-allowed
    // pref.

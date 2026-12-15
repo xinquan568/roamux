@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 9c18c048fd..8755fb75b9 100644
+index 7eacd38..68507d1 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -651,6 +651,7 @@ static_library("browser") {
+@@ -1045,6 +1045,7 @@ source_set("core") {
  
    deps = [
      "//roamux/app:app_buildflags",
@@ -11,23 +11,23 @@ index 9c18c048fd..8755fb75b9 100644
      "//roamux/common",
      ":active_use_util",
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 51cf1f9e2b..c4f0f9311b 100644
+index 4b8c0a0..371693f 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
-@@ -137,6 +137,7 @@
+@@ -144,6 +144,7 @@
  #include "extensions/buildflags/buildflags.h"
  #include "net/base/apple/url_conversions.h"
  #include "net/base/filename_util.h"
 +#include "roamux/browser/profiles/external_open_profile.h"
+ #include "ui/base/base_window.h"
  #import "ui/base/cocoa/nsmenu_additions.h"
  #import "ui/base/cocoa/nsmenuitem_additions.h"
- #include "ui/base/l10n/l10n_util.h"
-@@ -514,9 +515,32 @@ void OpenUrlsInBrowser(std::vector<GURL> urls) {
+@@ -520,9 +521,32 @@ void OpenStartupTabsInBrowser(StartupTabs tabs) {
    }
  
-   if (!regular_urls.empty()) {
+   if (!regular_tabs.empty()) {
 -    app_controller_mac::RunInLastProfileSafely(
--        base::BindOnce(&OpenUrlsInBrowserWithProfile, regular_urls),
+-        base::BindOnce(&OpenStartupTabsInBrowserWithProfile, regular_tabs),
 -        app_controller_mac::kShowProfilePickerOnFailure);
 +    // Roamux (roam-213): external opens route to the designated profile when
 +    // the feature is enabled and the stored profile validates; nullopt means
@@ -48,11 +48,11 @@ index 51cf1f9e2b..c4f0f9311b 100644
 +    if (roamux_external_profile) {
 +      app_controller_mac::RunInProfileSafely(
 +          *roamux_external_profile,
-+          base::BindOnce(&OpenUrlsInBrowserWithProfile, regular_urls),
++          base::BindOnce(&OpenStartupTabsInBrowserWithProfile, regular_tabs),
 +          app_controller_mac::kShowProfilePickerOnFailure);
 +    } else {
 +      app_controller_mac::RunInLastProfileSafely(
-+          base::BindOnce(&OpenUrlsInBrowserWithProfile, regular_urls),
++          base::BindOnce(&OpenStartupTabsInBrowserWithProfile, regular_tabs),
 +          app_controller_mac::kShowProfilePickerOnFailure);
 +    }
    }

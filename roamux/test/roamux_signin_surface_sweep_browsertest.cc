@@ -92,7 +92,7 @@ class RoamuxSigninSurfaceSweepFlagOffTest
 // unmanaged profile with the opt-in pref at its default (off).
 IN_PROC_BROWSER_TEST_F(RoamuxSigninSurfaceSweepTest,
                        DefaultSweepAllSurfacesSuppressed) {
-  Profile* profile = browser()->profile();
+  Profile* profile = browser()->GetProfile();
   ASSERT_FALSE(profile->GetPrefs()->GetBoolean(
       roamux::prefs::kSigninOptionalEntryPoint));
 
@@ -137,12 +137,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninSurfaceSweepTest,
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL url = embedded_test_server()->GetURL("/empty.html");
 
-  Profile* profile_a = browser()->profile();
+  Profile* profile_a = browser()->GetProfile();
   ProfileManager* profile_manager = g_browser_process->profile_manager();
   Profile& profile_b = profiles::testing::CreateProfileSync(
       profile_manager,
       profile_manager->user_data_dir().AppendASCII("RoamuxSweepProfileB"));
-  Browser* browser_b = CreateBrowser(&profile_b);
+  BrowserWindowInterface* browser_b = CreateBrowser(&profile_b);
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser_b, url));
@@ -165,18 +165,18 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninSurfaceSweepTest,
 // run derives kSigninAllowed true at startup.
 IN_PROC_BROWSER_TEST_F(RoamuxSigninSurfaceSweepTest,
                        PRE_OptInReexposesOnRestart) {
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   EXPECT_FALSE(prefs->GetBoolean(::prefs::kSigninAllowed));
   prefs->SetBoolean(roamux::prefs::kSigninOptionalEntryPoint, true);
   prefs->CommitPendingWrite();
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxSigninSurfaceSweepTest, OptInReexposesOnRestart) {
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   ASSERT_TRUE(prefs->GetBoolean(roamux::prefs::kSigninOptionalEntryPoint));
   EXPECT_TRUE(prefs->GetBoolean(::prefs::kSigninAllowed));
   EXPECT_NE(
-      AccountConsistencyModeManager::GetMethodForProfile(browser()->profile()),
+      AccountConsistencyModeManager::GetMethodForProfile(browser()->GetProfile()),
       signin::AccountConsistencyMethod::kDisabled);
 }
 
@@ -184,7 +184,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninSurfaceSweepTest, OptInReexposesOnRestart) {
 // opt-in pref has no influence anywhere (promo family pass-through).
 IN_PROC_BROWSER_TEST_F(RoamuxSigninSurfaceSweepFlagOffTest,
                        UpstreamBehaviorUntouched) {
-  Profile* profile = browser()->profile();
+  Profile* profile = browser()->GetProfile();
   EXPECT_TRUE(profile->GetPrefs()->GetBoolean(::prefs::kSigninAllowed));
   EXPECT_NE(AccountConsistencyModeManager::GetMethodForProfile(profile),
             signin::AccountConsistencyMethod::kDisabled);

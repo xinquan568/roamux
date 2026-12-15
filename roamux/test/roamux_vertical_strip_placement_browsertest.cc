@@ -8,6 +8,7 @@
 
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
+#include "base/i18n/test/scoped_rtl_for_testing.h"
 #include "base/run_loop.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
@@ -29,6 +30,7 @@
 #include "roamux/test/support/roamux_browser_test.h"
 #include "ui/actions/actions.h"
 #include "ui/base/models/image_model.h"
+#include "ui/base/ui_base_features.h"
 #include "ui/color/color_id.h"
 #include "ui/views/controls/resize_area.h"
 #include "ui/views/vector_icons.h"
@@ -40,10 +42,15 @@ namespace {
 
 // roam-206: the collapse action item, and the ImageModel
 // UpdateCollapseActionItem builds for a given icon.
-actions::ActionItem* CollapseActionItem(Browser* browser) {
+actions::ActionItem* CollapseActionItem(BrowserWindowInterface* browser) {
   return actions::ActionManager::Get().FindAction(
       kActionToggleCollapseVertical,
-      browser->browser_actions()->root_action_item());
+      BrowserActions::From(browser)->root_action_item());
+}
+
+const gfx::VectorIcon& OpenIcon() {
+  return ::features::IsRoundedIconsEnabled() ? views::kMenuOpenIcon
+                                             : views::kMenuOpenOldIcon;
 }
 
 ui::ImageModel IconModel(const gfx::VectorIcon& icon) {
@@ -72,6 +79,14 @@ views::View* FindViewByClassName(views::View* root, std::string_view name) {
     }
   }
   return nullptr;
+}
+
+views::View* FindHorizontalTabStripRegionView(views::View* root) {
+  if (views::View* hit =
+          FindViewByClassName(root, "HorizontalTabStripRegionView")) {
+    return hit;
+  }
+  return FindViewByClassName(root, "HorizontalTabStripRegionViewOld");
 }
 
 gfx::Rect BoundsInBrowserView(views::View* view, BrowserView* bv) {
@@ -109,7 +124,7 @@ class RoamuxVerticalStripPlacementTest
   }
 
   void SetPlacementAndLayout(int value) {
-    browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition,
+    browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition,
                                                  value);
     base::RunLoop().RunUntilIdle();
     browser_view()->DeprecatedLayoutImmediately();
@@ -161,7 +176,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
 IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
                        LiveSwitchAcrossAllFourPlacements) {
   views::View* horizontal =
-      FindViewByClassName(browser_view(), "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(browser_view());
   ASSERT_NE(nullptr, horizontal);
 
   SetPlacementAndLayout(0);  // top
@@ -225,7 +240,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
   base::RunLoop().RunUntilIdle();
   browser_view()->DeprecatedLayoutImmediately();
 
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   EXPECT_EQ(0, prefs->GetInteger(prefs::kTabStripPosition));
   EXPECT_FALSE(prefs->GetBoolean(::prefs::kVerticalTabsEnabled));
   EXPECT_FALSE(vertical_region()->GetVisible());
@@ -244,7 +259,7 @@ class RoamuxVerticalStripFlagOffTest : public roamux::test::RoamuxBrowserTest {
 IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripFlagOffTest,
                        LeftPlacementInertWhenFlagOff) {
   BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser());
-  browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
+  browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
   base::RunLoop().RunUntilIdle();
   bv->DeprecatedLayoutImmediately();
   // Stock behavior: the vertical strip is not displayed. (The region view
@@ -255,7 +270,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripFlagOffTest,
     EXPECT_FALSE(vertical->GetVisible());
   }
   views::View* horizontal =
-      FindViewByClassName(bv, "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(bv);
   ASSERT_NE(nullptr, horizontal);
   EXPECT_TRUE(horizontal->GetVisible());
 }
@@ -264,8 +279,7 @@ class RoamuxVerticalStripUpstreamPrecedenceTest
     : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxVerticalStripUpstreamPrecedenceTest() {
-    features_.InitWithFeatures(
-        {features::kTabStripPosition, ::tabs::kVerticalTabs}, {});
+    features_.InitWithFeatures({features::kTabStripPosition}, {});
   }
 
  protected:
@@ -278,7 +292,7 @@ class RoamuxVerticalStripUpstreamPrecedenceTest
 IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
                        RoamuxRightDocksRightDespiteUpstreamPrefOn) {
   BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser());
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   prefs->SetBoolean(::prefs::kVerticalTabsEnabled, true);
   prefs->SetInteger(prefs::kTabStripPosition, 3);  // roamux right.
   base::RunLoop().RunUntilIdle();
@@ -301,7 +315,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
 IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
                        AllFourPlacementsActWithUpstreamPrefSet) {
   BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser());
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   prefs->SetBoolean(::prefs::kVerticalTabsEnabled, true);
 
   auto set_placement = [&](int value) {
@@ -310,7 +324,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
     bv->DeprecatedLayoutImmediately();
   };
   views::View* horizontal =
-      FindViewByClassName(bv, "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(bv);
   ASSERT_NE(nullptr, horizontal);
 
   set_placement(0);  // top
@@ -347,7 +361,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
   base::RunLoop().RunUntilIdle();
   browser_view()->DeprecatedLayoutImmediately();
 
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   EXPECT_EQ(2, prefs->GetInteger(prefs::kTabStripPosition));  // kLeft.
   EXPECT_FALSE(prefs->GetBoolean(::prefs::kVerticalTabsEnabled));
   views::View* vertical = vertical_region();
@@ -365,7 +379,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
 IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
                        LockedVerticalToHorizontalReconcilesOnceOnUnlock) {
   BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser());
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   auto* controller = ::tabs::VerticalTabStripStateController::From(browser());
   ASSERT_NE(nullptr, controller);
 
@@ -396,7 +410,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
   EXPECT_EQ(1, mode_changes) << "exactly one reconcile notification on unlock";
   EXPECT_FALSE(vertical->GetVisible());
   views::View* horizontal =
-      FindViewByClassName(bv, "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(bv);
   ASSERT_NE(nullptr, horizontal);
   EXPECT_TRUE(horizontal->GetVisible());
   EXPECT_EQ(bv->GetLocalBounds().bottom(),
@@ -406,7 +420,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
 IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
                        LockedHorizontalToVerticalReconcilesOnceOnUnlock) {
   BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser());
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   auto* controller = ::tabs::VerticalTabStripStateController::From(browser());
   ASSERT_NE(nullptr, controller);
 
@@ -415,7 +429,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripUpstreamPrecedenceTest,
   base::RunLoop().RunUntilIdle();
   bv->DeprecatedLayoutImmediately();
   views::View* horizontal =
-      FindViewByClassName(bv, "HorizontalTabStripRegionView");
+      FindHorizontalTabStripRegionView(bv);
   ASSERT_NE(nullptr, horizontal);
   ASSERT_TRUE(horizontal->GetVisible());
 
@@ -453,15 +467,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
 
   SetPlacementAndLayout(3);  // right dock
   CollapseAndWait(controller, true);
-  EXPECT_EQ(IconModel(views::kMenuOpenIcon), item->GetImage());
+  EXPECT_EQ(IconModel(OpenIcon()), item->GetImage());
   CollapseAndWait(controller, false);
-  EXPECT_EQ(IconModel(views::kMenuCloseIcon), item->GetImage());
+  EXPECT_EQ(IconModel(views::kMenuCloseCustomIcon), item->GetImage());
 
   SetPlacementAndLayout(2);  // left dock — stock rows stay stock
   CollapseAndWait(controller, true);
-  EXPECT_EQ(IconModel(views::kMenuCloseIcon), item->GetImage());
+  EXPECT_EQ(IconModel(views::kMenuCloseCustomIcon), item->GetImage());
   CollapseAndWait(controller, false);
-  EXPECT_EQ(IconModel(views::kMenuOpenIcon), item->GetImage());
+  EXPECT_EQ(IconModel(OpenIcon()), item->GetImage());
 }
 
 // roam-206: a live dock-side flip re-derives the icon without a collapse
@@ -474,10 +488,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
   ASSERT_NE(nullptr, item);
   SetPlacementAndLayout(2);
   CollapseAndWait(controller, false);
-  ASSERT_EQ(IconModel(views::kMenuOpenIcon), item->GetImage());
+  ASSERT_EQ(IconModel(OpenIcon()), item->GetImage());
 
   SetPlacementAndLayout(3);  // collapse state untouched
-  EXPECT_EQ(IconModel(views::kMenuCloseIcon), item->GetImage());
+  EXPECT_EQ(IconModel(views::kMenuCloseCustomIcon), item->GetImage());
 }
 
 // roam-206: the rule is physical — RTL changes nothing about which side the
@@ -493,15 +507,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
 
   SetPlacementAndLayout(2);  // left
   CollapseAndWait(controller, true);
-  EXPECT_EQ(IconModel(views::kMenuCloseIcon), item->GetImage());
+  EXPECT_EQ(IconModel(views::kMenuCloseCustomIcon), item->GetImage());
   CollapseAndWait(controller, false);
-  EXPECT_EQ(IconModel(views::kMenuOpenIcon), item->GetImage());
+  EXPECT_EQ(IconModel(OpenIcon()), item->GetImage());
 
   SetPlacementAndLayout(3);  // right
   CollapseAndWait(controller, true);
-  EXPECT_EQ(IconModel(views::kMenuOpenIcon), item->GetImage());
+  EXPECT_EQ(IconModel(OpenIcon()), item->GetImage());
   CollapseAndWait(controller, false);
-  EXPECT_EQ(IconModel(views::kMenuCloseIcon), item->GetImage());
+  EXPECT_EQ(IconModel(views::kMenuCloseCustomIcon), item->GetImage());
 }
 
 // roam-206: a dock-side flip made while an enable-state lock is held must
@@ -514,14 +528,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
   ASSERT_NE(nullptr, item);
   SetPlacementAndLayout(2);
   CollapseAndWait(controller, false);
-  ASSERT_EQ(IconModel(views::kMenuOpenIcon), item->GetImage());
+  ASSERT_EQ(IconModel(OpenIcon()), item->GetImage());
 
   {
     auto lock = controller->GetEnableStateLock();
     SetPlacementAndLayout(3);  // flip while locked; icon deferred
   }
   base::RunLoop().RunUntilIdle();
-  EXPECT_EQ(IconModel(views::kMenuCloseIcon), item->GetImage());
+  EXPECT_EQ(IconModel(views::kMenuCloseCustomIcon), item->GetImage());
 }
 
 // roam-206: with kTabStripPosition OFF the stock expression must be
@@ -531,8 +545,7 @@ class RoamuxVerticalStripFlagOffIconTest
     : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxVerticalStripFlagOffIconTest() {
-    features_.InitWithFeatures({::tabs::kVerticalTabs},
-                               {features::kTabStripPosition});
+    features_.InitWithFeatures({}, {features::kTabStripPosition});
   }
 
  protected:
@@ -552,13 +565,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripFlagOffIconTest,
   base::RunLoop().RunUntilIdle();
 
   CollapseAndWait(controller, true);  // LTR collapsed → close (stock)
-  EXPECT_EQ(IconModel(views::kMenuCloseIcon), item->GetImage());
+  EXPECT_EQ(IconModel(views::kMenuCloseCustomIcon), item->GetImage());
 
   {
     base::i18n::ScopedRTLForTesting scoped_rtl(true);
     CollapseAndWait(controller, false);
     CollapseAndWait(controller, true);  // re-derive under RTL → open (stock)
-    EXPECT_EQ(IconModel(views::kMenuOpenIcon), item->GetImage());
+    EXPECT_EQ(IconModel(OpenIcon()), item->GetImage());
   }
 }
 
@@ -817,7 +830,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
   ASSERT_EQ(kW, region()->GetPreferredSize().width());
 
   region()->OnResize(+40, /*done_resizing=*/true);  // narrows to kW - 40
-  EXPECT_EQ(kW - 40, browser()->profile()->GetPrefs()->GetInteger(
+  EXPECT_EQ(kW - 40, browser()->GetProfile()->GetPrefs()->GetInteger(
                          ::prefs::kVerticalTabsUncollapsedWidth));
 }
 
@@ -835,7 +848,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxVerticalStripPlacementTest,
   region()->OnResize(+40, /*done_resizing=*/true);
   ASSERT_EQ(kW - 40, state_controller()->GetUncollapsedWidth());
 
-  Browser* second = CreateBrowser(browser()->profile());
+  BrowserWindowInterface* second = CreateBrowser(browser()->GetProfile());
   auto* second_controller =
       ::tabs::VerticalTabStripStateController::From(second);
   ASSERT_NE(nullptr, second_controller);

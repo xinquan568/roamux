@@ -6,6 +6,7 @@
 #include "base/functional/bind.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_command_controller.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "roamux/browser/tab_visit/tab_visit_traversal_coordinator.h"
 #include "roamux/browser/tab_visit/tab_visit_traversal_coordinator_factory.h"
@@ -73,8 +74,8 @@ void TabVisitGestureWatcher::RefreshCommands() {
   // The gesture just ended, so Back/Forward enablement changed. Refresh this
   // window's command state (the debounce-fallback path refreshes on the next
   // tab-state change; command execution re-checks CanGo* regardless).
-  if (Browser* browser = browser_->GetBrowserForMigrationOnly()) {
-    browser->command_controller()->TabStateChanged();
+  if (auto* cc = chrome::BrowserCommandController::From(browser_)) {
+    cc->TabStateChanged();
   }
 }
 

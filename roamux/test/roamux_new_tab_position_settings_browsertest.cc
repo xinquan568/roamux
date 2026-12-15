@@ -114,7 +114,7 @@ class NewTabPositionSettingsTestBase : public test::RoamuxBrowserTest {
     features_.InitWithFeatures(enabled, disabled);
   }
 
-  PrefService* prefs() { return browser()->profile()->GetPrefs(); }
+  PrefService* prefs() { return browser()->GetProfile()->GetPrefs(); }
 
   content::WebContents* NavigateToAppearance() {
     EXPECT_TRUE(ui_test_utils::NavigateToURL(

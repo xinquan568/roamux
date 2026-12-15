@@ -16,7 +16,7 @@
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_finder.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -46,7 +46,7 @@ class RoamuxSubfolderSidePanelTest : public roamux::test::RoamuxBrowserTest {
 
  protected:
   BookmarkModel* model() {
-    return BookmarkModelFactory::GetForBrowserContext(browser()->profile());
+    return BookmarkModelFactory::GetForBrowserContext(browser()->GetProfile());
   }
 
   // other_bookmarks/Parent/{Sub1/{a}, Sub2/{b,c}, Empty/, direct-link}
@@ -79,31 +79,31 @@ class RoamuxSubfolderSidePanelFlagOffTest
 // Count: a qualifying tree reports one plan per non-empty immediate subfolder.
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, CountQualifyingTree) {
   const BookmarkNode* parent = BuildQualifyingTree();
-  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->profile(), parent),
+  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->GetProfile(), parent),
             2);
 }
 
 // Count gates: flag off → 0 even for a qualifying tree.
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelFlagOffTest, CountZeroFlagOff) {
   const BookmarkNode* parent = BuildQualifyingTree();
-  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->profile(), parent),
+  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->GetProfile(), parent),
             0);
 }
 
 // Count gates: OTR profile → 0.
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, CountZeroOffTheRecord) {
   const BookmarkNode* parent = BuildQualifyingTree();
-  Browser* otr = CreateIncognitoBrowser();
-  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(otr->profile(), parent), 0);
+  BrowserWindowInterface* otr = CreateIncognitoBrowser();
+  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(otr->GetProfile(), parent), 0);
 }
 
 // Count gates: Incognito mode FORCED → 0 (window/group spray is confined).
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, CountZeroIncognitoForced) {
   const BookmarkNode* parent = BuildQualifyingTree();
-  browser()->profile()->GetPrefs()->SetInteger(
+  browser()->GetProfile()->GetPrefs()->SetInteger(
       policy::policy_prefs::kIncognitoModeAvailability,
       static_cast<int>(policy::IncognitoModeAvailability::kForced));
-  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->profile(), parent),
+  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->GetProfile(), parent),
             0);
 }
 
@@ -113,25 +113,25 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, CountZeroWrongNodeKinds) {
   bookmarks::test::WaitForBookmarkModelToLoad(m);
   const BookmarkNode* url_node =
       m->AddURL(m->other_node(), 0, u"leaf", GURL("https://l.example/"));
-  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->profile(),
+  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->GetProfile(),
                                                 m->other_node()),
             0);
-  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->profile(), url_node),
+  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->GetProfile(), url_node),
             0);
-  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->profile(), nullptr),
+  EXPECT_EQ(GetQualifyingSubfolderCountForMenus(browser()->GetProfile(), nullptr),
             0);
 }
 
 // Execute: opens one new window with one named group per qualifying subfolder.
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, ExecuteOpensGroups) {
   const BookmarkNode* parent = BuildQualifyingTree();
-  const size_t browsers_before = chrome::GetTotalBrowserCount();
+  const size_t browsers_before = GlobalBrowserCollection::GetInstance()->GetSize();
 
   ui_test_utils::BrowserCreatedObserver observer;
   EXPECT_TRUE(ValidateAndOpenSubfolderGroups(browser(), parent));
-  Browser* opened = observer.Wait();
+  BrowserWindowInterface* opened = observer.Wait();
 
-  EXPECT_EQ(chrome::GetTotalBrowserCount(), browsers_before + 1);
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), browsers_before + 1);
   ASSERT_NE(opened, browser());
   EXPECT_EQ(opened->tab_strip_model()->group_model()->ListTabGroups().size(),
             2u);
@@ -147,9 +147,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, ExecuteRevalidates) {
     m->Remove(parent->children()[0].get(),
               bookmarks::metrics::BookmarkEditSource::kOther, FROM_HERE);
   }
-  const size_t browsers_before = chrome::GetTotalBrowserCount();
+  const size_t browsers_before = GlobalBrowserCollection::GetInstance()->GetSize();
   EXPECT_FALSE(ValidateAndOpenSubfolderGroups(browser(), parent));
-  EXPECT_EQ(chrome::GetTotalBrowserCount(), browsers_before);
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), browsers_before);
   // And the wrong-kind / null anchors are equally inert.
   EXPECT_FALSE(ValidateAndOpenSubfolderGroups(browser(), m->other_node()));
   EXPECT_FALSE(ValidateAndOpenSubfolderGroups(browser(), nullptr));
@@ -185,36 +185,36 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, ResolveSidePanelIdMatrix) {
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelFlagOffTest,
                        ExecuteFalseFlagOff) {
   const BookmarkNode* parent = BuildQualifyingTree();
-  const size_t before = chrome::GetTotalBrowserCount();
+  const size_t before = GlobalBrowserCollection::GetInstance()->GetSize();
   EXPECT_FALSE(ValidateAndOpenSubfolderGroups(browser(), parent));
-  EXPECT_EQ(chrome::GetTotalBrowserCount(), before);
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), before);
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, ExecuteFalseOffTheRecord) {
   const BookmarkNode* parent = BuildQualifyingTree();
-  Browser* otr = CreateIncognitoBrowser();
-  const size_t before = chrome::GetTotalBrowserCount();
+  BrowserWindowInterface* otr = CreateIncognitoBrowser();
+  const size_t before = GlobalBrowserCollection::GetInstance()->GetSize();
   EXPECT_FALSE(ValidateAndOpenSubfolderGroups(otr, parent));
-  EXPECT_EQ(chrome::GetTotalBrowserCount(), before);
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), before);
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest,
                        ExecuteFalseIncognitoForced) {
   const BookmarkNode* parent = BuildQualifyingTree();
-  browser()->profile()->GetPrefs()->SetInteger(
+  browser()->GetProfile()->GetPrefs()->SetInteger(
       policy::policy_prefs::kIncognitoModeAvailability,
       static_cast<int>(policy::IncognitoModeAvailability::kForced));
-  const size_t before = chrome::GetTotalBrowserCount();
+  const size_t before = GlobalBrowserCollection::GetInstance()->GetSize();
   EXPECT_FALSE(ValidateAndOpenSubfolderGroups(browser(), parent));
-  EXPECT_EQ(chrome::GetTotalBrowserCount(), before);
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), before);
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxSubfolderSidePanelTest, ExecuteFalseUrlNode) {
   const BookmarkNode* parent = BuildQualifyingTree();
   const BookmarkNode* url_node = parent->children()[3].get();
-  const size_t before = chrome::GetTotalBrowserCount();
+  const size_t before = GlobalBrowserCollection::GetInstance()->GetSize();
   EXPECT_FALSE(ValidateAndOpenSubfolderGroups(browser(), url_node));
-  EXPECT_EQ(chrome::GetTotalBrowserCount(), before);
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), before);
 }
 
 }  // namespace

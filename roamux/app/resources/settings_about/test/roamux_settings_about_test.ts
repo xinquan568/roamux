@@ -42,11 +42,11 @@ suite('RoamuxSettingsAbout', function() {
   });
 
   function q(selector: string): HTMLElement|null {
-    return page.shadowRoot!.querySelector<HTMLElement>(selector);
+    return page.shadowRoot.querySelector<HTMLElement>(selector);
   }
 
   test('branded logo and title render', function() {
-    const logo = q('#product-logo') as HTMLImageElement | null;
+    const logo = q('#productLogo') as HTMLImageElement | null;
     assertTrue(!!logo);
     // The branded logo is the settings-served Roamux asset, not the channel
     // logo theme resource.
@@ -63,7 +63,7 @@ suite('RoamuxSettingsAbout', function() {
     // fell back to version_info::GetVersionNumber(). Two lines now: the product
     // first, the upstream base it is pinned to second.
     const secondaries =
-        Array.from(page.shadowRoot!.querySelectorAll('.secondary'))
+        Array.from(page.shadowRoot.querySelectorAll('.secondary'))
             .map(e => e.textContent.trim());
 
     const roamuxLine = secondaries.find(t => t.startsWith('Roamux '));

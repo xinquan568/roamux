@@ -56,7 +56,8 @@ class ProxyPrefVsBaseTest : public testing::Test {
   net::ProxyConfigWithAnnotation Effective(ProxyPrefs::ConfigState* state_out) {
     net::ProxyConfigWithAnnotation pref_config;
     const ProxyPrefs::ConfigState pref_state =
-        PrefProxyConfigTrackerImpl::ReadPrefConfig(&prefs_, &pref_config);
+        PrefProxyConfigTrackerImpl::ReadPrefConfig(&prefs_, &pref_config,
+                                                   /*policy_service=*/nullptr);
     net::ProxyConfigWithAnnotation effective;
     PrefProxyConfigTrackerImpl::GetEffectiveProxyConfig(
         pref_state, pref_config, net::ProxyConfigService::CONFIG_VALID,

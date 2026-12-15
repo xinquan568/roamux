@@ -23,18 +23,22 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+#include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
+#include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_group_header_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_group_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "components/prefs/pref_service.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_id.h"
@@ -82,9 +86,7 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
  protected:
   RoamuxTabGroupDoubleClickTestBase(bool vertical, bool feature_on)
       : vertical_(vertical) {
-    std::vector<base::test::FeatureRef> on = {
-        features::kTabStripPosition, ::tabs::kVerticalTabs,
-        ::features::kTabGroupsCollapseFreezing};
+    std::vector<base::test::FeatureRef> on = {features::kTabStripPosition};
     std::vector<base::test::FeatureRef> off;
     (feature_on ? on : off).push_back(features::kTabGroupHeaderDoubleClickAll);
     features_.InitWithFeatures(on, off);
@@ -92,10 +94,10 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
 
   void SetUpOnMainThread() override {
     test::RoamuxBrowserTest::SetUpOnMainThread();
-    browser()->profile()->GetPrefs()->SetInteger(
+    browser()->GetProfile()->GetPrefs()->SetInteger(
         prefs::kTabStripPosition, vertical_ ? kPlacementLeft : kPlacementTop);
     // A NEW window picks the placement up deterministically.
-    test_browser_ = CreateBrowser(browser()->profile());
+    test_browser_ = CreateBrowser(browser()->GetProfile());
     ASSERT_TRUE(base::test::RunUntil([&]() { return StripReady(); }));
     // Tab 0 (from CreateBrowser) stays ungrouped and active; 6 more tabs make
     // groups A{1,2}, B{3,4}, C{5,6}.
@@ -130,17 +132,17 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
     return strip && strip->GetVisible();
   }
 
-  VerticalTabGroupView* VerticalGroupView(const TabGroupId& id) {
-    return FindDescendant<VerticalTabGroupView>(
+  TabGroupView* VerticalGroupView(const TabGroupId& id) {
+    return FindDescendant<TabGroupView>(
         view()->vertical_tab_strip_region_view_for_testing(),
-        [&](VerticalTabGroupView* g) {
+        [&](TabGroupView* g) {
           return g->IsValid() && g->GetTabGroup().id() == id;
         });
   }
 
   views::View* HeaderView(const TabGroupId& id) {
     if (vertical_) {
-      VerticalTabGroupView* g = VerticalGroupView(id);
+      TabGroupView* g = VerticalGroupView(id);
       return g ? static_cast<views::View*>(g->group_header()) : nullptr;
     }
     TabStrip* strip = view()->horizontal_tab_strip_for_testing();
@@ -208,7 +210,8 @@ class RoamuxTabGroupDoubleClickTestBase : public test::RoamuxBrowserTest {
 
   const bool vertical_;
   base::test::ScopedFeatureList features_;
-  raw_ptr<Browser, AcrossTasksDanglingUntriaged> test_browser_ = nullptr;
+  raw_ptr<BrowserWindowInterface, AcrossTasksDanglingUntriaged> test_browser_ =
+      nullptr;
   std::unique_ptr<base::UserActionTester> actions_;
   TabGroupId a_ = TabGroupId::GenerateNew();
   TabGroupId b_ = TabGroupId::GenerateNew();
@@ -293,8 +296,43 @@ IN_PROC_BROWSER_TEST_P(RoamuxTabGroupDoubleClickTest,
   const base::TimeTicks t = base::TimeTicks::Now();
   Click(a_, t);
   Press(a_, t + base::Milliseconds(150), ui::EF_IS_DOUBLE_CLICK);
+  // In M159 vertical mode, ContinueDrag hit-tests via WindowFinder and can
+  // detach group A when a parallel shard's window occludes this window. Only
+  // dispatch release if group A's header is still valid in this strip, and
+  // cancel any remaining active TabDragController so TearDown/QuitBrowsers
+  // cannot hang waiting on a detached drag session.
   Drag(a_, t + base::Milliseconds(170));
-  Release(a_, t + base::Milliseconds(190), ui::EF_IS_DOUBLE_CLICK);
+  if (views::View* header = HeaderView(a_)) {
+    ui::MouseEvent release(ui::EventType::kMouseReleased, gfx::Point(4, 4),
+                           gfx::Point(4, 4), t + base::Milliseconds(190),
+                           ui::EF_LEFT_MOUSE_BUTTON | ui::EF_IS_DOUBLE_CLICK,
+                           ui::EF_LEFT_MOUSE_BUTTON);
+    header->OnMouseReleased(release);
+  }
+  if (TabDragController::IsSystemDnDSessionRunning()) {
+    TabDragController::OnSystemDnDEnded();
+  }
+  if (TabDragController::IsActive()) {
+    TabDragController* active_controller = nullptr;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+        [&](BrowserWindowInterface* bwi) {
+          if (BrowserView* bv = BrowserView::GetBrowserViewForBrowser(bwi)) {
+            if (TabDragContext* ctx =
+                    bv->tab_strip_view()
+                        ? bv->tab_strip_view()->GetDragContext()
+                        : nullptr) {
+              if (TabDragController* ctrl = ctx->GetDragController()) {
+                active_controller = ctrl;
+                return false;
+              }
+            }
+          }
+          return true;
+        });
+    if (active_controller) {
+      active_controller->EndDrag(EndDragReason::kCancel);
+    }
+  }
   Settle();
   EXPECT_FALSE(Collapsed(b_)) << "no bulk pass after a drag";
   EXPECT_FALSE(Collapsed(c_)) << "no bulk pass after a drag";
@@ -414,7 +452,7 @@ IN_PROC_BROWSER_TEST_P(RoamuxTabGroupDoubleClickTest,
     int held = 0;
     int total = 0;
     std::function<void(views::View*)> walk = [&](views::View* v) {
-      if (auto* t = views::AsViewClass<VerticalTabView>(v)) {
+      if (auto* t = views::AsViewClass<TabView>(v)) {
         ++total;
         held += t->HasFreezingVote() ? 1 : 0;
       }

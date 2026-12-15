@@ -31,6 +31,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -113,7 +114,7 @@ class RoamuxRefreshAllInitialUrlsTest : public roamux::test::RoamuxBrowserTest {
 
  protected:
   chrome::BrowserCommandController* command_controller() {
-    return browser()->GetFeatures().browser_command_controller();
+    return chrome::BrowserCommandController::From(browser());
   }
 
   content::WebContents* ContentsAt(int index) {
@@ -130,7 +131,7 @@ class RoamuxRefreshAllInitialUrlsTest : public roamux::test::RoamuxBrowserTest {
     for (int i = 0; i < count; ++i) {
       ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
           browser(), sso_.landing_url(),
-          WindowOpenDisposition::NEW_FOREGROUND_TAB,
+          WindowOpenDisposition::kNewForegroundTab,
           ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
       ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), sso_.idp_page_url()));
     }
@@ -527,7 +528,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
                        ClosingTheWindowMidRunIsClean) {
   // §3.5 C2: the run holds a RegisterBrowserDidClose subscription and must tear
   // down with the window rather than outliving it.
-  Browser* second = CreateBrowser(browser()->profile());
+  BrowserWindowInterface* second = CreateBrowser(browser()->GetProfile());
   ASSERT_TRUE(second);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(second, sso_.landing_url()));
   ASSERT_TRUE(ui_test_utils::NavigateToURL(second, sso_.idp_page_url()));
@@ -538,7 +539,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
       embedded_test_server()->GetURL("/hung"));
 
   ASSERT_TRUE(
-      second->GetFeatures().browser_command_controller()->ExecuteCommand(
+      chrome::BrowserCommandController::From(second)->ExecuteCommand(
           IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS));
 
   CloseBrowserSynchronously(second);
@@ -617,9 +618,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
 // --- Window type / profile ------------------------------------------------
 
 IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest, WorksInIncognito) {
-  Browser* otr = CreateIncognitoBrowser();
+  BrowserWindowInterface* otr = CreateIncognitoBrowser();
   ASSERT_TRUE(otr);
-  EXPECT_TRUE(otr->GetFeatures().browser_command_controller()->IsCommandEnabled(
+  EXPECT_TRUE(chrome::BrowserCommandController::From(otr)->IsCommandEnabled(
       IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS))
       << "is_type_normal() is orthogonal to off-the-record";
 }
@@ -629,11 +630,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest, WorksInIncognito) {
 // half of WorksInIncognito, which pins that OTR is orthogonal to window type.
 IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
                        DisabledInPopupWindows) {
-  Browser* popup = Browser::Create(Browser::CreateParams(
-      Browser::TYPE_POPUP, browser()->profile(), /*user_gesture=*/true));
+  BrowserWindowInterface* popup =
+      CreateBrowserWindow(BrowserWindowCreateParams(
+          BrowserWindowInterface::TYPE_POPUP, browser()->GetProfile(),
+          /*user_gesture=*/true));
   ASSERT_TRUE(popup);
   EXPECT_FALSE(
-      popup->GetFeatures().browser_command_controller()->IsCommandEnabled(
+      chrome::BrowserCommandController::From(popup)->IsCommandEnabled(
           IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS))
       << "a popup is not a normal tabbed window";
 }
@@ -643,7 +646,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
 // matters.
 IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
                        OtrWindowActuallyRefreshes) {
-  Browser* otr = CreateIncognitoBrowser();
+  BrowserWindowInterface* otr = CreateIncognitoBrowser();
   ASSERT_TRUE(otr);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(otr, sso_.landing_url()));
   ASSERT_TRUE(ui_test_utils::NavigateToURL(otr, sso_.idp_page_url()));
@@ -652,7 +655,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   ASSERT_TRUE(tabs::CanReloadInitialUrlForContents(c));
   StartRecorder recorder(c, 0);
 
-  ASSERT_TRUE(otr->GetFeatures().browser_command_controller()->ExecuteCommand(
+  ASSERT_TRUE(chrome::BrowserCommandController::From(otr)->ExecuteCommand(
       IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS));
   EXPECT_TRUE(recorder.started())
       << "the OTR window's active tab was never navigated";
@@ -725,11 +728,11 @@ class RoamuxRefreshAllInitialUrlsFlagOffTest
 IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsFlagOffTest,
                        CommandDisabledAndChordUnclaimed) {
   EXPECT_FALSE(
-      browser()->GetFeatures().browser_command_controller()->IsCommandEnabled(
+      chrome::BrowserCommandController::From(browser())->IsCommandEnabled(
           IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS));
   const tabs::Chord ours{
       .cmd = true, .shift = false, .ctrl = true, .opt = true, .keycode = 0x0F};
-  EXPECT_EQ(-1, tabs::CommandForChord(browser()->profile()->GetPrefs(),
+  EXPECT_EQ(-1, tabs::CommandForChord(browser()->GetProfile()->GetPrefs(),
                                       tabs::AllShortcuts(), ours))
       << "flag-off must leave the chord unclaimed (stock behaviour restored)";
 }
@@ -756,7 +759,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
           &parent, browser()->tab_strip_model()->GetActiveWebContents());
   ASSERT_NE(nullptr, submenu_model);
   MenuControllerCocoa* controller =
-      [[MenuControllerCocoa alloc] initWithModel:&parent delegate:nil];
+      [[MenuControllerCocoa alloc] initWithModel:&parent
+                                   isContextMenu:YES
+                                        delegate:nil];
   NSMenu* root = controller.menu;
   ASSERT_TRUE(root);
   ASSERT_GT(root.numberOfItems, 0);

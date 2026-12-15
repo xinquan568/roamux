@@ -41,7 +41,7 @@ suite('RoamuxSettingsMenu', function() {
   });
 
   function q(selector: string): HTMLElement|null {
-    return menu.shadowRoot!.querySelector<HTMLElement>(selector);
+    return menu.shadowRoot.querySelector<HTMLElement>(selector);
   }
 
   test('about chip shows the roamux glyph', function() {

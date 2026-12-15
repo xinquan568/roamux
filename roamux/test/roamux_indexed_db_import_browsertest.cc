@@ -84,7 +84,7 @@ class RoamuxIndexedDbImportTest : public roamux::test::RoamuxBrowserTest {
     return browser()->tab_strip_model()->GetActiveWebContents();
   }
   content::StoragePartition* partition() {
-    return browser()->profile()->GetDefaultStoragePartition();
+    return browser()->GetProfile()->GetDefaultStoragePartition();
   }
   mojo::Remote<storage::mojom::IndexedDBControlTest> ControlTest() {
     mojo::Remote<storage::mojom::IndexedDBControlTest> t;
@@ -134,7 +134,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxIndexedDbImportTest,
 
   // Import the "Edge" fixture into the destination profile.
   RoamuxIndexedDbImportStage stage(edge.GetPath(),
-                                   browser()->profile()->GetPath());
+                                   browser()->GetProfile()->GetPath());
   base::test::TestFuture<size_t> imported;
   stage.Import(imported.GetCallback());
   EXPECT_GE(imported.Get(), 1u);

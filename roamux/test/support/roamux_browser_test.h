@@ -33,17 +33,20 @@ class BrowserContext;
 
 namespace roamux::test {
 
-// The pin's chrome-side WebUI-toolbar sub-feature set — the
-// IsWebUIToolbarEnabled() OR (chrome/browser/ui/ui_features.cc) — plus
-// kWebUIToolbarProcessOverheadExperiment, which webui_test_utils.cc honors as
-// an independent wait trigger. PIN-RELATIVE: re-derive from the pin's
-// IsWebUIToolbarEnabled() definition at every uprev (the roam-99 env-guard
-// browsertest fails loudly if the gate is reachable again).
+// The pin's chrome-side WebUI-toolbar feature set — features::kInitialWebUI,
+// features::kWebUIToolbar, and every sub-feature OR'd inside
+// IsWebUIToolbarEnabled() (chrome/browser/ui/ui_features.cc), which is the sole
+// wait trigger in webui_test_utils.cc at pin M159 (M149's independent
+// kWebUIToolbarProcessOverheadExperiment was removed upstream). PIN-RELATIVE:
+// re-derive from the pin's IsWebUIToolbarEnabled() definition at every uprev
+// (the roam-99 env-guard browsertest fails loudly if the gate is reachable
+// again).
 inline constexpr char kRoamuxDisabledWebUIToolbarFeatures[] =
-    "WebUIReloadButton,WebUISplitTabsButton,WebUIHomeButton,WebUILocationBar,"
-    "WebUIBackForwardButton,WebUIPinnedToolbarActions,"
-    "WebUIExtensionsContainer,WebUIAvatarButton,WebUIAppMenuButton,"
-    "WebUIToolbarProcessOverheadExperiment";
+    "InitialWebUI,WebUIToolbar,WebUIReloadButton,WebUISplitTabsButton,"
+    "WebUIHomeButton,WebUILocationBar,WebUIBackForwardButton,"
+    "WebUIPinnedToolbarActions,WebUIExtensionsContainer,WebUIAvatarButton,"
+    "WebUIMediaButton,WebUIAppMenuButton,WebUIBatterySaverButton,"
+    "WebUIPerformanceInterventionButton,WebUIGlicButton";
 
 // Call from a fixture CONSTRUCTOR on a fixture-owned ScopedFeatureList.
 inline void DisableWebUIToolbarFeatures(

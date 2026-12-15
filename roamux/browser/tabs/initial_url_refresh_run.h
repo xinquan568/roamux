@@ -38,7 +38,7 @@ class InitialUrlRefreshRun : public InitialUrlRefreshScheduler::Delegate,
   // Snapshots `browser`'s tabs UNFILTERED, in active-tab-first then
   // strip-index order. Unfiltered is load-bearing: filtering here would freeze
   // eligibility at trigger time, and §3.3 requires it re-evaluated at dequeue.
-  explicit InitialUrlRefreshRun(Browser* browser);
+  explicit InitialUrlRefreshRun(BrowserWindowInterface* browser);
   InitialUrlRefreshRun(const InitialUrlRefreshRun&) = delete;
   InitialUrlRefreshRun& operator=(const InitialUrlRefreshRun&) = delete;
   ~InitialUrlRefreshRun() override;
@@ -74,7 +74,7 @@ class InitialUrlRefreshRun : public InitialUrlRefreshScheduler::Delegate,
   // §3.5 C2: the window went away mid-run.
   void OnBrowserClosing(BrowserWindowInterface* browser);
 
-  raw_ptr<Browser> browser_;
+  raw_ptr<BrowserWindowInterface> browser_;
   std::vector<::tabs::TabHandle> snapshot_;
   InitialUrlRefreshScheduler scheduler_;
   size_t current_index_ = 0;

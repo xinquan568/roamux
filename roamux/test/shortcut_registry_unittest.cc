@@ -24,7 +24,7 @@ constexpr Chord kCtrlCmdT{.cmd = true, .ctrl = true, .keycode = 0x11};
 constexpr Chord kCtrlCmdY{.cmd = true, .ctrl = true, .keycode = 0x10};
 
 constexpr RoamuxShortcut kTestTable[] = {
-    {34059, "reload_initial_url", "Reload initial URL", &features::kInitialUrl,
+    {34068, "reload_initial_url", "Reload initial URL", &features::kInitialUrl,
      kCtrlCmdR},
     // The E4-shape proof: one added row, its own feature, nothing else.
     {90001, "fake_e4_command", "Fake E4", &kFakeE4Feature, kCtrlCmdT},
@@ -62,7 +62,7 @@ TEST_F(ShortcutRegistryTest, PerEntryFeatureGating) {
   features.InitWithFeatures({features::kInitialUrl}, {kFakeE4Feature});
   auto enabled = EnabledShortcuts(kTestTable);
   ASSERT_EQ(1u, enabled.size());
-  EXPECT_EQ(34059, enabled[0]->command_id);
+  EXPECT_EQ(34068, enabled[0]->command_id);
   // The disabled entry neither dispatches nor conflicts.
   EXPECT_EQ(-1, CommandForChord(&pref_service_, kTestTable, kCtrlCmdT));
   EXPECT_EQ(RebindResult::kOk, ValidateRebind(&pref_service_, kTestTable,
@@ -115,11 +115,11 @@ TEST_F(ShortcutRegistryTest, DispatchHonorsOverride) {
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeature(features::kInitialUrl);
   const RoamuxShortcut& entry = kTestTable[0];
-  EXPECT_EQ(34059, CommandForChord(&pref_service_, kTestTable, kCtrlCmdR));
+  EXPECT_EQ(34068, CommandForChord(&pref_service_, kTestTable, kCtrlCmdR));
   StoreRebind(&pref_service_, entry, kCtrlCmdY);
   EXPECT_EQ(-1, CommandForChord(&pref_service_, kTestTable, kCtrlCmdR))
       << "the old chord must stop dispatching";
-  EXPECT_EQ(34059, CommandForChord(&pref_service_, kTestTable, kCtrlCmdY));
+  EXPECT_EQ(34068, CommandForChord(&pref_service_, kTestTable, kCtrlCmdY));
 }
 
 TEST_F(ShortcutRegistryTest, ProductionTableShape) {
@@ -139,7 +139,7 @@ TEST_F(ShortcutRegistryTest, ProductionTableShape) {
   auto table = AllShortcuts();
   ASSERT_EQ(5u, table.size());
 
-  EXPECT_EQ(34059, table[0].command_id);
+  EXPECT_EQ(34068, table[0].command_id);
   EXPECT_STREQ("reload_initial_url", table[0].pref_key);
   EXPECT_EQ(&features::kInitialUrl, table[0].feature);
   EXPECT_EQ(kCtrlCmdR, table[0].default_chord);

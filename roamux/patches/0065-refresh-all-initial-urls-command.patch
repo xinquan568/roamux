@@ -49,7 +49,7 @@
 # before this shipped can shadow. Operator decision (2026-08-08): DOCUMENT ONLY, no
 # migration code and no pref mutation. Revisit if a user reports a dead chord.
 diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
-index 4cc80a9870..6834113547 100644
+index 46d9265..046d4be 100644
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
 @@ -38,6 +38,9 @@
@@ -63,46 +63,43 @@ index 4cc80a9870..6834113547 100644
  // Window management commands
  #define IDC_NEW_WINDOW                  34000
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index ec51178194..226b3c8349 100644
+index 685405f..1761514 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -5724,6 +5724,23 @@ static_library("ui") {
-     "//roamux/browser/ui/views/tabs/tab_strip_toggle_command.h",
-   ]
- 
-+  # Roamux (roam-269): the refresh-all-initial-URLs run + command. Chrome-facing
-+  # halves of roam-268's scheduler seam — they need Browser/content:: and the
-+  # app-modal dialog queue, so they are compiled INTO this target rather than
-+  # joining the pure //roamux/browser/tabs source_set (which must stay free of
-+  # //chrome deps to remain unit-testable without browser bring-up).
-+  sources += [
-+    "//roamux/browser/tabs/initial_url_refresh_run.cc",
-+    "//roamux/browser/tabs/initial_url_refresh_run.h",
-+    "//roamux/browser/tabs/refresh_all_initial_urls_command.cc",
-+    "//roamux/browser/tabs/refresh_all_initial_urls_command.h",
-+  ]
-+
-+  # Roamux (roam-269): the run links roam-268's pure InitialUrlRefreshScheduler,
-+  # so this edge is required. It runs //chrome/browser/ui -> //roamux/browser/tabs
-+  # and never the reverse; the reverse would be a GN cycle.
-+  deps += [ "//roamux/browser/tabs" ]
-+
-   # Roamux (roam-214, patch 0054): the pin/peek views glue + the notify-only
-   # observer seam header the region view includes.
-   sources += [
+@@ -687,6 +687,11 @@ if (!is_android) {
+       # per-window pin-controller glue installs the real handler — patch 0054).
+       "//roamux/browser/ui/views/tabs/tab_strip_toggle_command.cc",
+       "//roamux/browser/ui/views/tabs/tab_strip_toggle_command.h",
++      # Roamux (roam-269): the refresh-all-initial-URLs run + command.
++      "//roamux/browser/tabs/initial_url_refresh_run.cc",
++      "//roamux/browser/tabs/initial_url_refresh_run.h",
++      "//roamux/browser/tabs/refresh_all_initial_urls_command.cc",
++      "//roamux/browser/tabs/refresh_all_initial_urls_command.h",
+     ]
+     public_deps = [ ":browser_command_controller" ]
+     deps = [
+@@ -727,6 +732,8 @@ if (!is_android) {
+       "//chrome/browser/ui/actions",
+       "//chrome/browser/ui/actions:actions_headers",
+       "//chrome/browser/ui/browser_window",
++      # Roamux (roam-269): links InitialUrlRefreshScheduler.
++      "//roamux/browser/tabs",
+       "//chrome/browser/ui/customize_chrome",
+       "//chrome/browser/ui/dialogs",
+       "//chrome/browser/ui/fullscreen",
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index c07e916bc1..7519b1977e 100644
+index 914c73d..20d7f02 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -54,6 +54,7 @@
- #include "chrome/browser/ui/browser.h"
+@@ -63,6 +63,7 @@
+ #include "chrome/browser/ui/actions/command_action_updater.h"
  #include "chrome/browser/ui/browser_actions.h"
  #include "chrome/browser/ui/browser_commands.h"
 +#include "roamux/browser/tabs/refresh_all_initial_urls_command.h"
  #include "roamux/browser/tabs/reload_initial_url_command.h"
  #include "roamux/browser/tab_visit/tab_visit_command.h"
  #include "roamux/browser/ui/views/tabs/tab_strip_toggle_command.h"
-@@ -678,6 +679,9 @@ bool BrowserCommandController::ExecuteCommandWithDisposition(
+@@ -775,6 +776,9 @@ void BrowserCommandController::HandleCommandWithDisposition(
      case IDC_ROAMUX_TOGGLE_TAB_STRIP:
        roamux::tabs_toggle::ToggleTabStrip(browser_);
        break;
@@ -112,20 +109,56 @@ index c07e916bc1..7519b1977e 100644
      case IDC_VERTICAL_TABS_SEND_FEEDBACK:
        chrome::ShowFeedbackPage(browser_, feedback::kFeedbackSourceVerticalTabs,
                                 /*description_template=*/"",
-@@ -1630,6 +1634,16 @@ void BrowserCommandController::InitCommandState() {
-   command_updater_.UpdateCommandEnabled(
+@@ -1882,6 +1886,11 @@ void BrowserCommandController::InitCommandState() {
+   command_updater_->UpdateCommandEnabled(
        IDC_ROAMUX_TOGGLE_TAB_STRIP,
        roamux::tabs_toggle::CanToggleTabStrip(browser_));
 +  // Roamux (roam-269): STATIC on purpose, set once here and never recomputed
-+  // (plan §4.6). An any-tab-eligible predicate would be wrong, not merely
-+  // expensive: ExecuteCommandWithDisposition returns early when
-+  // !IsCommandEnabled(id) BEFORE dispatch, and a direct initial-URL edit
-+  // notifies no observer — so a stale-false bit would leave the chord
-+  // permanently inert with no execution-time recompute able to rescue it.
-+  // Eligibility is evaluated inside the run, at dequeue.
-+  command_updater_.UpdateCommandEnabled(
++  // (plan §4.6). Eligibility is evaluated inside the run, at dequeue.
++  command_updater_->UpdateCommandEnabled(
 +      IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS,
 +      roamux::tabs::CanRefreshAllInitialUrls(browser_));
  #if BUILDFLAG(IS_CHROMEOS)
-   command_updater_.UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
-   command_updater_.UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
+   command_updater_->UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
+   command_updater_->UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -295,6 +295,7 @@
+   E(kActionRoamuxTabVisitBack, IDC_TAB_VISIT_BACK) \
+   E(kActionRoamuxTabVisitForward, IDC_TAB_VISIT_FORWARD) \
+   E(kActionRoamuxToggleTabStrip, IDC_ROAMUX_TOGGLE_TAB_STRIP) \
++  E(kActionRoamuxRefreshAllInitialUrls, IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS) \
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ #define CHROME_PLATFORM_SPECIFIC_ACTION_IDS \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -250,6 +250,7 @@
+ #include "printing/buildflags/buildflags.h"
+ #include "roamux/browser/tab_visit/tab_visit_command.h"
+ #include "roamux/browser/tabs/reload_initial_url_command.h"
++#include "roamux/browser/tabs/refresh_all_initial_urls_command.h"
+ #include "roamux/browser/ui/views/tabs/tab_strip_toggle_command.h"
+ #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
+ #include "ui/accessibility/accessibility_features.h"
+@@ -1445,6 +1446,18 @@ void BrowserActions::InitializeChromeMenuActions() {
+           .SetEnabled(false)
+           .Build());
+ 
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                roamux::tabs::RefreshAllInitialUrls(bwi);
++              },
++              bwi))
++          .SetActionId(kActionRoamuxRefreshAllInitialUrls)
++          .SetEnabled(false)
++          .Build());
++
+   if (organizer_panel::IsOrganizerPanelFeatureEnabled()) {
+     root_action_item_->AddChild(
+         actions::ActionItem::Builder(

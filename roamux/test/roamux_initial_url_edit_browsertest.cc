@@ -146,7 +146,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlEditTest,
                        MalformedPersistedDataSurvives) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), embedded_test_server()->GetURL("/title1.html")));
-  content::WebContents::CreateParams params(browser()->profile());
+  content::WebContents::CreateParams params(browser()->GetProfile());
   std::unique_ptr<content::WebContents> restored =
       content::WebContents::Create(params);
   content::WebContents* raw = restored.get();
@@ -311,7 +311,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlEditTest,
   // Make a DIFFERENT tab eligible; the owning tab stays ineligible.
   ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
       browser(), GURL("https://example.test/start"),
-      WindowOpenDisposition::NEW_BACKGROUND_TAB,
+      WindowOpenDisposition::kNewBackgroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
   content::WebContents* other =
       browser()->tab_strip_model()->GetWebContentsAt(1);
@@ -367,7 +367,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlEditTest,
     }
   }
   ASSERT_TRUE(row);
-  tabs::StoreRebind(browser()->profile()->GetPrefs(), *row,
+  tabs::StoreRebind(browser()->GetProfile()->GetPrefs(), *row,
                     tabs::Chord{.cmd = true,
                                 .shift = true,
                                 .ctrl = false,

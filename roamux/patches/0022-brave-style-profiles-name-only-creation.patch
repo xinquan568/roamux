@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/ui/webui/signin/BUILD.gn b/chrome/browser/ui/webui/signin/BUILD.gn
-index 2afdd5dedc..5ec1dc2e72 100644
+index fc5248c..0e360ff 100644
 --- a/chrome/browser/ui/webui/signin/BUILD.gn
 +++ b/chrome/browser/ui/webui/signin/BUILD.gn
-@@ -434,6 +434,7 @@ if (!is_chromeos) {
+@@ -404,6 +404,7 @@ if (!is_chromeos) {
        "//components/supervised_user/core/common:features",
        "//content/public/browser",
        "//google_apis",
@@ -11,7 +11,7 @@ index 2afdd5dedc..5ec1dc2e72 100644
        "//skia",
        "//ui/base",
 diff --git a/chrome/browser/ui/webui/signin/profile_picker_ui.cc b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
-index 2ffc595736..88f466a3e9 100644
+index cc442b7..26c8bbe 100644
 --- a/chrome/browser/ui/webui/signin/profile_picker_ui.cc
 +++ b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
 @@ -41,6 +41,7 @@
@@ -20,9 +20,9 @@ index 2ffc595736..88f466a3e9 100644
  #include "components/signin/public/base/signin_switches.h"
 +#include "roamux/browser/profiles/brave_style_profiles.h"
  #include "components/strings/grit/components_strings.h"
- #include "components/sync/base/features.h"
+ #include "content/public/browser/navigation_entry.h"
  #include "content/public/browser/web_contents.h"
-@@ -294,8 +295,12 @@ void AddFlags(content::WebUIDataSource* html_source,
+@@ -235,8 +236,12 @@ void AddFlags(content::WebUIDataSource* html_source,
    html_source->AddBoolean(
        "profilesReorderingEnabled",
        base::FeatureList::IsEnabled(switches::kProfilesReordering));

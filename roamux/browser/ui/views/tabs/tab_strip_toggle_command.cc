@@ -6,8 +6,8 @@
 #include "base/feature_list.h"
 #include "base/no_destructor.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/tabs/features.h"
 #include "components/prefs/pref_service.h"
 #include "roamux/common/roamux_features.h"
 #include "roamux/common/tab_strip_placement.h"
@@ -23,8 +23,9 @@ std::map<BrowserWindowInterface*, base::RepeatingClosure>& Handlers() {
   return *handlers;
 }
 
-std::map<Browser*, RoamuxTabStripSignalHooks>& Hooks() {
-  static base::NoDestructor<std::map<Browser*, RoamuxTabStripSignalHooks>>
+std::map<const BrowserWindowInterface*, RoamuxTabStripSignalHooks>& Hooks() {
+  static base::NoDestructor<
+      std::map<const BrowserWindowInterface*, RoamuxTabStripSignalHooks>>
       hooks;
   return *hooks;
 }
@@ -34,9 +35,6 @@ std::map<Browser*, RoamuxTabStripSignalHooks>& Hooks() {
 bool CanToggleTabStrip(BrowserWindowInterface* browser) {
   if (!browser ||
       !base::FeatureList::IsEnabled(features::kTabStripToggleShortcut)) {
-    return false;
-  }
-  if (!tabs::IsVerticalTabsFeatureEnabled()) {
     return false;
   }
   const TabStripPlacement placement =
@@ -69,11 +67,12 @@ RoamuxTabStripSignalHooks& RoamuxTabStripSignalHooks::operator=(
     RoamuxTabStripSignalHooks&&) = default;
 RoamuxTabStripSignalHooks::~RoamuxTabStripSignalHooks() = default;
 
-void SetSignalHooks(Browser* browser, RoamuxTabStripSignalHooks hooks) {
+void SetSignalHooks(BrowserWindowInterface* browser,
+                    RoamuxTabStripSignalHooks hooks) {
   Hooks()[browser] = std::move(hooks);
 }
 
-void ClearSignalHooks(Browser* browser) {
+void ClearSignalHooks(BrowserWindowInterface* browser) {
   Hooks().erase(browser);
 }
 
@@ -82,7 +81,7 @@ void ClearSignalHooks(Browser* browser) {
 namespace roamux {
 
 void OnVerticalTabStripRegionViewCreated(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     VerticalTabStripRegionView* region_view) {
   auto it = tabs_toggle::Hooks().find(browser);
   if (it != tabs_toggle::Hooks().end() && it->second.region_created) {
@@ -91,7 +90,7 @@ void OnVerticalTabStripRegionViewCreated(
 }
 
 void OnVerticalTabStripRegionViewDestroyed(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     VerticalTabStripRegionView* region_view) {
   auto it = tabs_toggle::Hooks().find(browser);
   if (it != tabs_toggle::Hooks().end() && it->second.region_destroyed) {
@@ -99,7 +98,7 @@ void OnVerticalTabStripRegionViewDestroyed(
   }
 }
 
-void OnVerticalTabStripMenuCommandExecuted(Browser* browser) {
+void OnVerticalTabStripMenuCommandExecuted(BrowserWindowInterface* browser) {
   auto it = tabs_toggle::Hooks().find(browser);
   if (it != tabs_toggle::Hooks().end() && it->second.menu_executed) {
     it->second.menu_executed.Run();
@@ -110,9 +109,7 @@ void OnVerticalTabStripUserActivation(const BrowserWindowInterface* browser) {
   if (!browser) {
     return;
   }
-  Browser* key = const_cast<BrowserWindowInterface*>(browser)
-                     ->GetBrowserForMigrationOnly();
-  auto it = tabs_toggle::Hooks().find(key);
+  auto it = tabs_toggle::Hooks().find(browser);
   if (it != tabs_toggle::Hooks().end() && it->second.user_activation) {
     it->second.user_activation.Run();
   }

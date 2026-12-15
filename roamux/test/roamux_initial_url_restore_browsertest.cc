@@ -46,7 +46,7 @@ class RoamuxInitialUrlRestoreTest : public roamux::test::RoamuxBrowserTest {
     ASSERT_TRUE(embedded_test_server()->Start());
     // Restore the previous session on the next launch (the PRE_ pair).
     SessionStartupPref::SetStartupPref(
-        browser()->profile(), SessionStartupPref(SessionStartupPref::LAST));
+        browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
     InProcessBrowserTest::SetUpOnMainThread();
   }
 
@@ -158,17 +158,20 @@ void ForceSessionRebuild(Profile* profile) {
 // survivor — and the expected value must cross processes durably, because the
 // embedded test server picks a fresh port per process. Both ride the profile
 // directory, which survives from a PRE_ test to its twin.
-base::FilePath CrossProcessPath(Browser* browser, const char* name) {
-  return browser->profile()->GetPath().AppendASCII(name);
+base::FilePath CrossProcessPath(BrowserWindowInterface* browser,
+                                const char* name) {
+  return browser->GetProfile()->GetPath().AppendASCII(name);
 }
 
-void WriteCrossProcess(Browser* browser, const char* name,
+void WriteCrossProcess(BrowserWindowInterface* browser,
+                       const char* name,
                        const std::string& value) {
   base::ScopedAllowBlockingForTesting allow_blocking;
   ASSERT_TRUE(base::WriteFile(CrossProcessPath(browser, name), value));
 }
 
-std::string ReadCrossProcess(Browser* browser, const char* name) {
+std::string ReadCrossProcess(BrowserWindowInterface* browser,
+                             const char* name) {
   base::ScopedAllowBlockingForTesting allow_blocking;
   std::string value;
   EXPECT_TRUE(base::ReadFileToString(CrossProcessPath(browser, name), &value));
@@ -176,7 +179,8 @@ std::string ReadCrossProcess(Browser* browser, const char* name) {
 }
 
 // Records the subject's durable tab uid and the value the rebuild must preserve.
-void RecordSubject(Browser* browser, content::WebContents* subject) {
+void RecordSubject(BrowserWindowInterface* browser,
+                   content::WebContents* subject) {
   tabs::TabUidTabHelper* uid_helper =
       tabs::TabUidTabHelper::FromWebContents(subject);
   ASSERT_TRUE(uid_helper);
@@ -190,10 +194,11 @@ void RecordSubject(Browser* browser, content::WebContents* subject) {
 }
 
 // Finds the recorded subject by uid, never by the value under test.
-tabs::TabInitialUrlHelper* FindRecordedSubject(Browser* browser) {
+tabs::TabInitialUrlHelper* FindRecordedSubject(
+    BrowserWindowInterface* browser) {
   const std::string uid = ReadCrossProcess(browser, "roam320-subject-uid");
   EXPECT_FALSE(uid.empty());
-  TabStripModel* tab_strip = browser->tab_strip_model();
+  TabStripModel* tab_strip = browser->GetTabStripModel();
   for (int i = 0; i < tab_strip->count(); ++i) {
     content::WebContents* contents = tab_strip->GetWebContentsAt(i);
     EXPECT_TRUE(content::WaitForLoadStop(contents));
@@ -224,7 +229,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
   ASSERT_EQ(captured, helper->initial_url());
   RecordSubject(browser(), contents);
 
-  ForceSessionRebuild(browser()->profile());
+  ForceSessionRebuild(browser()->GetProfile());
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
@@ -249,7 +254,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
       tabs::TabInitialUrlHelper::FromWebContents(contents)->is_user_locked());
   RecordSubject(browser(), contents);
 
-  ForceSessionRebuild(browser()->profile());
+  ForceSessionRebuild(browser()->GetProfile());
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
@@ -311,7 +316,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRebuildDiscardTest,
   // so a value-keyed search would find the wrong tab.
   RecordSubject(browser(), after);
 
-  ForceSessionRebuild(browser()->profile());
+  ForceSessionRebuild(browser()->GetProfile());
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRebuildDiscardTest,
@@ -371,7 +376,7 @@ class RoamuxInitialUrlUnloadedRestoreTest
         embedded_test_server(), kSubjectPath);
     ASSERT_TRUE(embedded_test_server()->Start());
     SessionStartupPref::SetStartupPref(
-        browser()->profile(), SessionStartupPref(SessionStartupPref::LAST));
+        browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
     InProcessBrowserTest::SetUpOnMainThread();
   }
 
@@ -403,7 +408,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlUnloadedRestoreTest,
   // waiting would deadlock the seeding process.
   ui_test_utils::NavigateToURLWithDisposition(
       browser(), embedded_test_server()->GetURL(kSubjectPath),
-      WindowOpenDisposition::NEW_BACKGROUND_TAB,
+      WindowOpenDisposition::kNewBackgroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_TAB);
   hung_->WaitForRequest();
   hung_->Send(net::HTTP_OK, "text/html", "<html><body>subject</body></html>");
@@ -434,7 +439,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlUnloadedRestoreTest,
   ASSERT_TRUE(helper->is_user_locked());
   ASSERT_EQ(0, counter.commits());
 
-  ForceSessionRebuild(browser()->profile());
+  ForceSessionRebuild(browser()->GetProfile());
 
   // Still no commit: had one occurred, the deferred write would have
   // re-persisted the value and repaired the file, and this test would pass on

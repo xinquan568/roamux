@@ -29,7 +29,7 @@ bool CanRefreshAllInitialUrls(const BrowserWindowInterface* browser);
 // that browser (§3.5 C1 — a second press cancels; the loading tab is left
 // alone because it is already navigating). No-op when
 // CanRefreshAllInitialUrls is false.
-void RefreshAllInitialUrls(Browser* browser);
+void RefreshAllInitialUrls(BrowserWindowInterface* browser);
 
 }  // namespace roamux::tabs
 

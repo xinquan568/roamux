@@ -13,6 +13,7 @@
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/tabs/tab_menu_model.h"
+#include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/tabs/browser_tab_strip_controller.h"
@@ -31,7 +32,8 @@ namespace {
 
 // The production Delegate is BrowserTabStripController; BrowserView installs
 // exactly that type on its TabStrip, so the downcast holds in a browser test.
-BrowserTabStripController* GetProductionDelegate(Browser* browser) {
+BrowserTabStripController* GetProductionDelegate(
+    BrowserWindowInterface* browser) {
   BrowserView* const browser_view =
       BrowserView::GetBrowserViewForBrowser(browser);
   if (!browser_view || !browser_view->horizontal_tab_strip_for_testing()) {
@@ -52,7 +54,7 @@ class RecordingDelegate : public TabContextMenuController::Delegate {
     return false;
   }
   bool IsContextMenuCommandEnabled(
-      int index,
+      ::tabs::TabInterface* tab,
       TabStripModel::ContextMenuCommand command_id) override {
     RecordCall("IsContextMenuCommandEnabled");
     return false;
@@ -62,7 +64,7 @@ class RecordingDelegate : public TabContextMenuController::Delegate {
     RecordCall("IsContextMenuCommandAlerted");
     return false;
   }
-  void ExecuteContextMenuCommand(int index,
+  void ExecuteContextMenuCommand(::tabs::TabInterface* tab,
                                  TabStripModel::ContextMenuCommand command_id,
                                  int event_flags) override {
     RecordCall("ExecuteContextMenuCommand");
@@ -121,9 +123,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabMenuGuardTest,
   BrowserTabStripController* const controller =
       GetProductionDelegate(browser());
   ASSERT_TRUE(controller);
-  TabContextMenuController context_menu_controller(0, controller);
+  TabContextMenuController context_menu_controller(
+      browser()->GetTabStripModel()->GetTabAtIndex(0)->GetHandle(), controller);
   TabMenuModel model(&context_menu_controller,
-                     browser()->GetFeatures().tab_menu_model_delegate(),
+                     TabMenuModelDelegate::From(browser()),
                      browser()->tab_strip_model(), 0);
 
   bool saw_roamux_anchor = false;
@@ -143,7 +146,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabMenuGuardTest,
 IN_PROC_BROWSER_TEST_F(RoamuxTabMenuGuardTest,
                        GuardShortCircuitsAllFiveDelegateMethods) {
   RecordingDelegate fake;
-  TabContextMenuController controller(0, &fake);
+  TabContextMenuController controller(
+      browser()->GetTabStripModel()->GetTabAtIndex(0)->GetHandle(), &fake);
 
   for (int id = tabs::kTabStripPositionSubMenuCommandId;
        id <= tabs::kTabStripPositionFirstItemCommandId + 3; ++id) {
@@ -186,9 +190,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlMenuGuardTest,
   BrowserTabStripController* const controller =
       GetProductionDelegate(browser());
   ASSERT_TRUE(controller);
-  TabContextMenuController context_menu_controller(0, controller);
+  TabContextMenuController context_menu_controller(
+      browser()->GetTabStripModel()->GetTabAtIndex(0)->GetHandle(), controller);
   TabMenuModel model(&context_menu_controller,
-                     browser()->GetFeatures().tab_menu_model_delegate(),
+                     TabMenuModelDelegate::From(browser()),
                      browser()->tab_strip_model(), 0);
 
   // Assert on the 2110 anchor specifically — the 2101 anchor is also present
@@ -211,7 +216,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlMenuGuardTest,
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlMenuGuardTest,
                        GuardShortCircuitsInitialUrlIds) {
   RecordingDelegate fake;
-  TabContextMenuController controller(0, &fake);
+  TabContextMenuController controller(
+      browser()->GetTabStripModel()->GetTabAtIndex(0)->GetHandle(), &fake);
 
   for (int id = tabs::kInitialUrlSubMenuCommandId;
        id <= tabs::kRefreshAllInitialUrlsCommandId; ++id) {
@@ -235,9 +241,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabMenuGuardFlagOffTest, FlagOffMenuIsStock) {
   BrowserTabStripController* const controller =
       GetProductionDelegate(browser());
   ASSERT_TRUE(controller);
-  TabContextMenuController context_menu_controller(0, controller);
+  TabContextMenuController context_menu_controller(
+      browser()->GetTabStripModel()->GetTabAtIndex(0)->GetHandle(), controller);
   TabMenuModel model(&context_menu_controller,
-                     browser()->GetFeatures().tab_menu_model_delegate(),
+                     TabMenuModelDelegate::From(browser()),
                      browser()->tab_strip_model(), 0);
 
   for (size_t i = 0; i < model.GetItemCount(); ++i) {

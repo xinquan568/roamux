@@ -28,9 +28,10 @@
 # Regression: roamux_unittests ProxyConfigBuilderTest.*; roamux_browsertests
 # RoamuxProxy*Test.* (handler guards, routing/precedence, and the settings DOM).
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 68507d1..01a336d 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -652,6 +652,8 @@ static_library("browser") {
+@@ -1046,6 +1046,8 @@ source_set("core") {
    deps = [
      "//roamux/app:app_buildflags",
      "//roamux/browser/profiles",
@@ -39,7 +40,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "//roamux/browser/scheme",
      "//roamux/common",
      ":active_use_util",
-@@ -4219,6 +4221,9 @@ static_library("browser") {
+@@ -1830,6 +1832,9 @@ source_set("core") {
        "//roamux/browser/ui/webui/chord_display.mm",
        "//roamux/browser/ui/webui/roamux_shortcuts_handler.cc",
        "//roamux/browser/ui/webui/roamux_shortcuts_handler.h",
@@ -50,19 +51,23 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
        "memory_details_mac.cc",
        "platform_util_mac.mm",
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
+index 59d2b00..9644215 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -290,6 +290,8 @@ build_webui("build") {
-       "people_page/manage_profile.ts",
-       "people_page/sync_account_control.ts",
-       "relaunch_confirmation_dialog.ts",
-+      # Roamux (roam-323): the per-profile proxy section mounted into System.
-+      "system_page/roamux_proxy_section.ts",
-       "system_page/system_page.ts",
-     ]
-   } else {
+@@ -120,6 +120,10 @@ build_webui("build") {
+   if (enable_smart_card) {
+     web_component_files += [ "site_settings/smart_card_readers_page.ts" ]
+   }
++  if (!is_chromeos) {
++    # Roamux (roam-323): the per-profile proxy section mounted into System.
++    web_component_files += [ "system_page/roamux_proxy_section.ts" ]
++  }
+ 
+   # -----------------web_component_files end ----------------------------------
+ 
 diff --git a/chrome/browser/resources/settings/system_page/roamux_proxy_section.html b/chrome/browser/resources/settings/system_page/roamux_proxy_section.html
 new file mode 100644
+index 0000000..6be70b8
 --- /dev/null
 +++ b/chrome/browser/resources/settings/system_page/roamux_proxy_section.html
 @@ -0,0 +1,88 @@
@@ -156,6 +161,7 @@ new file mode 100644
 +<div class="cr-row continuation secondary">$i18n{roamuxProxyAuthNote}</div>
 diff --git a/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts b/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts
 new file mode 100644
+index 0000000..804f4a0
 --- /dev/null
 +++ b/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts
 @@ -0,0 +1,303 @@
@@ -180,7 +186,7 @@ new file mode 100644
 +
 +import type {CrCheckboxElement} from 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
 +import type {CrInputElement} from 'chrome://resources/cr_elements/cr_input/cr_input.js';
-+import {WebUiListenerMixin} from 'chrome://resources/cr_elements/web_ui_listener_mixin.js';
++import {WebUiListenerMixin} from '/shared/settings/web_ui_listener_mixin.js';
 +import {sendWithPromise} from 'chrome://resources/js/cr.js';
 +import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 +import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
@@ -462,63 +468,61 @@ new file mode 100644
 +}
 +
 +customElements.define(RoamuxProxySectionElement.is, RoamuxProxySectionElement);
-diff --git a/chrome/browser/resources/settings/system_page/system_page.html b/chrome/browser/resources/settings/system_page/system_page.html
---- a/chrome/browser/resources/settings/system_page/system_page.html
-+++ b/chrome/browser/resources/settings/system_page/system_page.html
-@@ -56,7 +56,13 @@
-       </template>
-     <!-- </if> -->
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+index 6d5a782..de095a1 100644
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -55,7 +55,13 @@ export function getHtml(this: SettingsSystemPageElement) {
+   ` : ''}
+ </if>
  
--    <div id="proxy" class="cr-row" on-click="onProxyClick_"
-+    <!-- Roamux (roam-323): with the feature on, the per-profile section replaces this
-+         link-out row; with it off upstream's row is untouched. -->
-+    <template is="dom-if" if="[[roamuxProxyConfigEnabled_]]" restamp>
-+      <roamux-proxy-section id="roamuxProxySection"></roamux-proxy-section>
-+    </template>
-+    <div id="proxy" class="cr-row" hidden$="[[roamuxProxyConfigEnabled_]]"
-+        on-click="onProxyClick_"
-         actionable$="[[isProxyDefault_]]">
-       <div id="proxy-single-source-container"
-           hidden$="[[isProxyEnforcedByMultipleSources_]]">
+-  <div id="proxy" class="cr-row" @click="${this.onProxyClick_}"
++  <!-- Roamux (roam-323): with the feature on, the per-profile section replaces this
++       link-out row; with it off upstream's row is untouched. -->
++  ${this.roamuxProxyConfigEnabled_ ? html`
++    <roamux-proxy-section id="roamuxProxySection"></roamux-proxy-section>
++  ` : ''}
++  <div id="proxy" class="cr-row" ?hidden="${this.roamuxProxyConfigEnabled_}"
++      @click="${this.onProxyClick_}"
+       ?actionable="${this.isProxyDefault_}">
+     <div id="proxy-single-source-container"
+         ?hidden="${this.isProxyEnforcedByMultipleSources_}">
 diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
+index 5a1fc7e..c035975 100644
 --- a/chrome/browser/resources/settings/system_page/system_page.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.ts
-@@ -20,6 +20,9 @@ import '../settings_shared.css.js';
- import {PrefsMixin} from '/shared/settings/prefs/prefs_mixin.js';
- import {WebUiListenerMixin} from 'chrome://resources/cr_elements/web_ui_listener_mixin.js';
- import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
+@@ -15,6 +15,8 @@ import '/shared/settings/controls/extension_controlled_indicator.js';
+ import '../controls/settings_toggle_button.js';
+ import '../relaunch_confirmation_dialog.js';
+ import '../settings_page/settings_section.js';
 +// Roamux (roam-323): registers <roamux-proxy-section> for the mount below.
 +import './roamux_proxy_section.js';
-+
- import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
  
- import type {SettingsToggleButtonElement} from '../controls/settings_toggle_button.js';
-@@ -74,6 +77,12 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+ import {PrefService} from '/shared/settings/prefs2/pref_service.js';
+ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
+@@ -74,6 +76,8 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
  
-   static get properties() {
+   static override get properties() {
      return {
 +      // Roamux (roam-323): gates the per-profile proxy section on kRoamuxProxyConfig.
-+      roamuxProxyConfigEnabled_: {
-+        type: Boolean,
-+        value: () => loadTimeData.getBoolean('roamuxProxyConfigEnabled'),
-+      },
-+
-       // <if expr="_google_chrome">
-       showOnDeviceAiSettings_: {
-         type: Boolean,
-@@ -130,6 +139,8 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
-   private onDeviceAiBrowserProxy_: OnDeviceAiBrowserProxy =
-       OnDeviceAiBrowserProxyImpl.getInstance();
-   // </if>
-+  // Roamux (roam-323): unconditional — the section's gate is a feature flag, not a build flag.
-+  declare private roamuxProxyConfigEnabled_: boolean;
-   declare private isProxyEnforcedByPolicy_: boolean;
-   declare private isProxyDefault_: boolean;
-   declare private isProxyEnforcedByMultipleSources_: boolean;
++      roamuxProxyConfigEnabled_: {type: Boolean},
+       isProxyEnforcedByPolicy_: {type: Boolean},
+       isProxyDefault_: {type: Boolean},
+       isProxyEnforcedByMultipleSources_: {type: Boolean},
+@@ -94,6 +98,8 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     };
+   }
+ 
++  protected accessor roamuxProxyConfigEnabled_: boolean =
++      loadTimeData.getBoolean('roamuxProxyConfigEnabled');
+   protected accessor isProxyEnforcedByPolicy_: boolean = false;
+   protected accessor isProxyDefault_: boolean = false;
+   protected accessor isProxyEnforcedByMultipleSources_: boolean = false;
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+index 06752d8..bf774ff 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -589,6 +589,128 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
+@@ -665,6 +665,128 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
    html_source->AddBoolean("roamuxTabStripPositionEnabled",
                            base::FeatureList::IsEnabled(
                                roamux::features::kTabStripPosition));
@@ -648,6 +652,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
    // independent of kTabStripPosition.
    html_source->AddBoolean(
 diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
+index d7ce23f..643776f 100644
 --- a/chrome/browser/ui/webui/settings/settings_ui.cc
 +++ b/chrome/browser/ui/webui/settings/settings_ui.cc
 @@ -77,6 +77,7 @@
@@ -658,7 +663,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui
  #include "roamux/browser/ui/webui/roamux_shortcuts_handler.h"
  #endif
  #include "chrome/browser/ui/webui/settings/browser_lifetime_handler.h"
-@@ -254,6 +255,10 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+@@ -285,6 +286,10 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
  #if BUILDFLAG(IS_MAC)
    // Roamux (roam-13): the shared shortcut surface (§4.3).
    AddSettingsPageUIHandler(std::make_unique<roamux::RoamuxShortcutsHandler>());

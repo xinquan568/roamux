@@ -1,23 +1,43 @@
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 70eb3d5..b25b3d9 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -805,6 +805,7 @@ source_set("browser_view") {
+     "//chrome/browser/profiles:profile_manager",
+     "//chrome/browser/profiles:profile_util",
+     "//chrome/browser/sessions",
++    "//roamux/browser/ui/tabs",
+     "//chrome/browser/sharing_hub",
+     "//chrome/browser/signin",
+     "//chrome/browser/sync",
+@@ -3047,6 +3048,7 @@ source_set("browser_view_tabbed_layout_impl") {
+     "//chrome/browser/ui/views/infobars",
+     "//chrome/browser/ui/views/side_panel",
+     "//chrome/browser/ui/views/tabs/organizer",
++    "//roamux/common",
+     "//ui/base:features",
+     "//ui/compositor",
+   ]
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index bcb1930a86..ed52033a50 100644
+index 0dabb77..cd58dfb 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -152,6 +152,7 @@
- #include "chrome/browser/ui/views/frame/contents_separator.h"
+@@ -171,6 +171,7 @@
+ #include "chrome/browser/ui/views/frame/contents_web_view.h"
  #include "chrome/browser/ui/views/frame/custom_floating_corner.h"
  #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
 +#include "roamux/browser/ui/tabs/tab_strip_placement_observer.h"
  #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
  #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
  #include "chrome/browser/ui/views/frame/main_background_region_view.h"
-@@ -1050,6 +1051,14 @@ BrowserView::BrowserView(Browser* browser)
+@@ -1091,6 +1092,14 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                                  base::Unretained(this)));
    }
  
 +  // Roamux (roam-7): live tab-strip placement switching.
 +  roamux_tab_strip_placement_observer_ =
 +      std::make_unique<roamux::tabs::TabStripPlacementObserver>(
-+          browser_->profile()->GetPrefs(),
++          browser_->GetProfile()->GetPrefs(),
 +          base::BindRepeating(
 +              [](BrowserView* view) { view->InvalidateLayout(); },
 +              base::Unretained(this)));
@@ -26,10 +46,10 @@ index bcb1930a86..ed52033a50 100644
  
    if (GetFocusManager()) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index bb0e0958c9..2aaf538953 100644
+index 39f1b1c..e584cb6 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
-@@ -97,6 +97,10 @@ class TopContainerView;
+@@ -103,6 +103,10 @@ class TopContainerView;
  class TopControlsSlideController;
  class TopControlsSlideControllerTest;
  class VerticalTabStripRegionView;
@@ -40,9 +60,9 @@ index bb0e0958c9..2aaf538953 100644
  class WebAppFrameToolbarView;
  
  namespace gfx {
-@@ -1261,6 +1265,11 @@ class BrowserView : public BrowserWindow,
-   // The view responsible for housing the contents of the vertical tab strip.
-   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
+@@ -1237,6 +1241,11 @@ class BrowserView : public BrowserWindow,
+   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
+       vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
 +  // Roamux (roam-7): relayouts this view on roamux.tabs.strip_position
 +  // changes (live placement switch).
@@ -52,32 +72,91 @@ index bb0e0958c9..2aaf538953 100644
    // Outward-projecting corners of the vertical tab strip.
    raw_ptr<CustomFloatingCorner> vertical_tab_strip_top_corner_ = nullptr;
    raw_ptr<CustomFloatingCorner> vertical_tab_strip_bottom_corner_ = nullptr;
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+index 08df6d9f55..f67cfef5a7 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+@@ -43,6 +43,10 @@ BrowserViewLayoutViews& BrowserViewLayoutViews::operator=(
+     BrowserViewLayoutViews&&) noexcept = default;
+ BrowserViewLayoutViews::~BrowserViewLayoutViews() noexcept = default;
+ 
++PrefService* BrowserViewLayoutDelegate::GetRoamuxPrefs() const {
++  return nullptr;
++}
++
+ constexpr int BrowserViewLayout::kMainBrowserContentsMinimumWidth;
+ 
+ class BrowserViewLayout::BrowserModalDialogHostViews
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h
+index 2d92bee..5b0a771 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h
+@@ -14,6 +14,7 @@
+ class BrowserAnimationController;
+ class ExclusiveAccessBubbleViews;
+ class ImmersiveModeController;
++class PrefService;
+ enum class OrganizerPanelLocation;
+ 
+ namespace gfx {
+@@ -70,6 +71,9 @@ class BrowserViewLayoutDelegate {
+       base::RepeatingCallback<void(bool)> callback,
+       bool* current_state_out) = 0;
+   virtual int GetRestoredWindowCornerRadius() const = 0;
++  // Roamux (roam-7): returns the profile's PrefService for tab-strip
++  // placement layout decisions (null in mock layout tests).
++  virtual PrefService* GetRoamuxPrefs() const;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_LAYOUT_BROWSER_VIEW_LAYOUT_DELEGATE_H_
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+index 301e617..c410966 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+@@ -319,3 +319,7 @@ BrowserViewLayoutDelegateImpl::AddOnGlassModeChangedCallback(
+ int BrowserViewLayoutDelegateImpl::GetRestoredWindowCornerRadius() const {
+   return browser_view_->GetFrameView()->GetRestoredWindowCornerRadius();
+ }
++
++PrefService* BrowserViewLayoutDelegateImpl::GetRoamuxPrefs() const {
++  return browser_view_->GetProfile()->GetPrefs();
++}
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h
+index 801ef97..e3727f1 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h
+@@ -54,6 +54,7 @@ class BrowserViewLayoutDelegateImpl : public BrowserViewLayoutDelegate {
+       base::RepeatingCallback<void(bool)> callback,
+       bool* current_state_out) override;
+   int GetRestoredWindowCornerRadius() const override;
++  PrefService* GetRoamuxPrefs() const override;
+ 
+  protected:
+   BrowserView& browser_view() { return browser_view_.get(); }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index 8ed88c3e4b..3f3758fd03 100644
+index 87b2cca..411246f 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-@@ -22,7 +22,9 @@
- #include "chrome/browser/ui/views/bookmarks/bookmark_bar_view.h"
+@@ -34,6 +34,7 @@
+ #include "chrome/browser/ui/views/frame/custom_corners.h"
  #include "chrome/browser/ui/views/frame/custom_corners_background.h"
  #include "chrome/browser/ui/views/frame/custom_floating_corner.h"
-+#include "chrome/browser/profiles/profile.h"
- #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
 +#include "roamux/common/tab_strip_placement.h"
- #include "chrome/browser/ui/views/frame/immersive_mode_controller.h"
  #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
  #include "chrome/browser/ui/views/frame/layout/browser_view_layout_impl.h"
-@@ -651,7 +653,24 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+@@ -878,7 +879,24 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
    if (IsParentedTo(views().horizontal_tab_strip_region_view,
                     views().browser_view)) {
      gfx::Rect tabstrip_bounds;
--    if (tab_strip_type == TabStripType::kHorizontal) {
+-    if (layout_data_->tab_strip_type == TabStripType::kHorizontal) {
 +    // Roamux (roam-7): flag-gated bottom docking — carve the strip band off
 +    // the bottom edge; the top container and contents lay out in the
 +    // remainder. Only the normal horizontal mode is affected; upstream
 +    // vertical tabs and immersive reparenting keep stock behavior.
 +    const bool roamux_bottom_strip =
-+        tab_strip_type == TabStripType::kHorizontal &&
-+        roamux::GetTabStripPlacement(browser()->profile()->GetPrefs()) ==
++        layout_data_->tab_strip_type == TabStripType::kHorizontal &&
++        roamux::GetTabStripPlacement(delegate().GetRoamuxPrefs()) ==
 +            roamux::TabStripPlacement::kBottom;
 +    if (roamux_bottom_strip) {
 +      const roamux::BottomStripLayout roamux_layout =
@@ -88,19 +167,7 @@ index 8ed88c3e4b..3f3758fd03 100644
 +                  .height());
 +      tabstrip_bounds = roamux_layout.strip;
 +      params.visual_client_area = roamux_layout.remaining;
-+    } else if (tab_strip_type == TabStripType::kHorizontal) {
++    } else if (layout_data_->tab_strip_type == TabStripType::kHorizontal) {
        const int leading_margin = GetHorizontalTabStripLeadingMargin(params);
        tabstrip_bounds = GetBoundsWithExclusion(
            params, views().horizontal_tab_strip_region_view, leading_margin);
-diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index a087bb5..caced0b 100644
---- a/chrome/browser/ui/BUILD.gn
-+++ b/chrome/browser/ui/BUILD.gn
-@@ -384,6 +384,7 @@ static_library("ui") {
-     "//chrome/browser/profiles:profile_manager_impl",
-     "//chrome/browser/profiles:profile_util",
-     "//chrome/browser/profiles:profile_util_impl",
-+    "//roamux/browser/ui/tabs",
-     "//chrome/browser/profiling_host",
-     "//chrome/browser/renderer_host",
-     "//chrome/browser/resources",

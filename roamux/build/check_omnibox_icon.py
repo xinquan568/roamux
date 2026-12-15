@@ -112,7 +112,13 @@ def check_patch(patch_path):
         if not any("kRoamuxProductIcon" in line for line in added):
             failures.append(
                 f"{patch_path}: delegate hunk does not return the Roamux icon")
-        if not any("kProductChromeRefreshIcon" in line for line in removed):
+        upstream_product_icons = (
+            "kProductChromeRefreshIcon",
+            "kChromeProductIcon",
+            "kProductChromeRefreshOldIcon",
+        )
+        if not any(any(sym in line for sym in upstream_product_icons)
+                   for line in removed):
             failures.append(
                 f"{patch_path}: delegate hunk does not remove the Chromium"
                 " product return")

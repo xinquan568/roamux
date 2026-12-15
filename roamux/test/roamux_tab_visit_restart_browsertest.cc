@@ -59,14 +59,14 @@ class RoamuxTabVisitRestartTest : public roamux::test::RoamuxBrowserTest {
     host_resolver()->AddRule("*", "127.0.0.1");
     ASSERT_TRUE(embedded_test_server()->Start());
     SessionStartupPref::SetStartupPref(
-        browser()->profile(), SessionStartupPref(SessionStartupPref::LAST));
+        browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
     InProcessBrowserTest::SetUpOnMainThread();
   }
 
  protected:
   TabVisitTraversalCoordinator* coordinator() {
     return TabVisitTraversalCoordinatorFactory::GetForProfile(
-        browser()->profile());
+        browser()->GetProfile());
   }
 
   // Block until the coordinator has reloaded the persisted journal at startup.
@@ -90,7 +90,7 @@ class RoamuxTabVisitRestartTest : public roamux::test::RoamuxBrowserTest {
   // pending writes to disk). Returns the persisted visits.
   std::vector<tab_visit::VisitRow> ReadJournal() {
     base::test::TestFuture<std::vector<tab_visit::VisitRow>> future;
-    tab_visit::SettledVisitJournalFactory::GetForProfile(browser()->profile())
+    tab_visit::SettledVisitJournalFactory::GetForProfile(browser()->GetProfile())
         ->GetVisits(future.GetCallback());
     return future.Take();
   }
@@ -98,7 +98,7 @@ class RoamuxTabVisitRestartTest : public roamux::test::RoamuxBrowserTest {
   // Reads the persisted tab-state sidecar synchronously (same drain semantics).
   std::vector<tab_visit::TabStateRow> ReadTabStates() {
     base::test::TestFuture<std::vector<tab_visit::TabStateRow>> future;
-    tab_visit::SettledVisitJournalFactory::GetForProfile(browser()->profile())
+    tab_visit::SettledVisitJournalFactory::GetForProfile(browser()->GetProfile())
         ->GetAllTabStates(future.GetCallback());
     return future.Take();
   }
@@ -180,11 +180,11 @@ class RoamuxTabVisitNoRestoreTest : public roamux::test::RoamuxBrowserTest {
  protected:
   TabVisitTraversalCoordinator* coordinator() {
     return TabVisitTraversalCoordinatorFactory::GetForProfile(
-        browser()->profile());
+        browser()->GetProfile());
   }
   std::vector<tab_visit::VisitRow> ReadJournal() {
     base::test::TestFuture<std::vector<tab_visit::VisitRow>> future;
-    tab_visit::SettledVisitJournalFactory::GetForProfile(browser()->profile())
+    tab_visit::SettledVisitJournalFactory::GetForProfile(browser()->GetProfile())
         ->GetVisits(future.GetCallback());
     return future.Take();
   }

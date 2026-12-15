@@ -2,7 +2,7 @@
 #ifndef ROAMUX_BROWSER_TABS_RELOAD_INITIAL_URL_COMMAND_H_
 #define ROAMUX_BROWSER_TABS_RELOAD_INITIAL_URL_COMMAND_H_
 
-class Browser;
+class BrowserWindowInterface;
 
 namespace content {
 class WebContents;
@@ -24,11 +24,11 @@ bool CanReloadInitialUrlForContents(content::WebContents* contents);
 // and it is valid. A fresh NTP/blank tab has none (the roam-11 ignorable-start
 // rule), so the command is disabled there. Exactly the predicate above, applied
 // to the active tab.
-bool CanReloadInitialUrl(const Browser* browser);
+bool CanReloadInitialUrl(const BrowserWindowInterface* browser);
 
 // Loads the active tab's initial_url with user-typed semantics. No-op when
 // CanReloadInitialUrl is false.
-void ReloadInitialUrl(Browser* browser);
+void ReloadInitialUrl(BrowserWindowInterface* browser);
 
 }  // namespace roamux::tabs
 

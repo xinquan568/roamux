@@ -37,9 +37,9 @@ InitialUrlRefreshScheduler::Params ParamsFromFeature() {
 // immediately), then strip order skipping it. UNFILTERED — eligibility is a
 // dequeue-time question (§3.3), and filtering here would freeze it at trigger
 // time.
-std::vector<::tabs::TabHandle> SnapshotTabs(Browser* browser) {
+std::vector<::tabs::TabHandle> SnapshotTabs(BrowserWindowInterface* browser) {
   std::vector<::tabs::TabHandle> handles;
-  TabStripModel* model = browser->tab_strip_model();
+  TabStripModel* model = browser->GetTabStripModel();
   const int count = model->count();
   handles.reserve(count);
 
@@ -58,7 +58,7 @@ std::vector<::tabs::TabHandle> SnapshotTabs(Browser* browser) {
 
 }  // namespace
 
-InitialUrlRefreshRun::InitialUrlRefreshRun(Browser* browser)
+InitialUrlRefreshRun::InitialUrlRefreshRun(BrowserWindowInterface* browser)
     : browser_(browser),
       snapshot_(SnapshotTabs(browser)),
       scheduler_(this,
@@ -109,7 +109,7 @@ bool InitialUrlRefreshRun::StartItem(size_t index) {
 
   // S5: the tab must still belong to THIS run's browser — a tab dragged to
   // another window is not ours to navigate.
-  if (browser_->tab_strip_model()->GetIndexOfWebContents(contents) ==
+  if (browser_->GetTabStripModel()->GetIndexOfWebContents(contents) ==
       TabStripModel::kNoTab) {
     return false;
   }

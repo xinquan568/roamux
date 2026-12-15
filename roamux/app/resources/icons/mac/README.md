@@ -36,13 +36,13 @@ treatment. If that ever disappoints, author an `.icon` source as a follow-up.
    ```sh
    cd roamux/app/resources/icons/mac
    xcrun actool Assets.xcassets --compile /tmp/car-out --platform macosx \
-     --minimum-deployment-target 12.0 --app-icon AppIcon \
+     --minimum-deployment-target 13.0 --app-icon AppIcon \
      --output-partial-info-plist /tmp/car-out/partial.plist
    cp /tmp/car-out/Assets.car Assets.car
    ```
 
-   `--minimum-deployment-target 12.0` = the pin's `mac_deployment_target`
-   (`build/config/mac/mac_sdk.gni`); re-check at uprev. The partial plist is discarded — upstream's
-   Info.plist already sets `CFBundleIconName=AppIcon`. Last compiled with Xcode 26.6 (17F113);
+   `--minimum-deployment-target 13.0` = the pin's `mac_deployment_target`
+   (`build/config/mac/mac_sdk.gni`, bumped from `12.0` at M159); re-check at uprev. The partial plist is discarded — upstream's
+   Info.plist already sets `CFBundleIconName=AppIcon`. Last compiled with Xcode 27.2 (27B52);
    `actool` output is not byte-stable across Xcode versions, which is fine — the checked-in file is
    the contract (`roamux/build/check_app_icon.py` compares the built bundle against it byte-wise).

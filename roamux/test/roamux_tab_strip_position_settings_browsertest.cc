@@ -8,13 +8,12 @@
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/tabs/features.h"
+#include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
-#include "components/saved_tab_groups/public/features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "roamux/common/roamux_features.h"
@@ -176,7 +175,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsTest,
         select.dispatchEvent(new Event('change'));
         return 'ok';
   )")));
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   // settings_private writes are async over the extension API; poll (bounded).
   for (int i = 0; i < 1000 && prefs->GetInteger(prefs::kTabStripPosition) != 1;
        ++i) {
@@ -228,13 +227,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsFlagOffTest,
 // fixtures enable the upstream feature to make the row present-by-default; the
 // guard's job is to hide it when the roamux flag is also on.
 
-// Flag ON + upstream vertical-tabs feature ON: the roamux row is present and
-// the upstream row is suppressed (roam-183).
+// Flag ON: the roamux row is present and the upstream row is suppressed
+// (roam-183; vertical tabs are unconditionally enabled in M159).
 class RoamuxHideUpstreamRowTest : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxHideUpstreamRowTest() {
-    features_.InitWithFeatures(
-        {features::kTabStripPosition, ::tabs::kVerticalTabs}, {});
+    features_.InitWithFeatures({features::kTabStripPosition}, {});
   }
 
  protected:
@@ -276,22 +274,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsTest,
   )")));
 }
 
-// roam-184: the two sub-toggles ride under the roamux row for Left/Right. They
-// are ALSO gated by upstream feature flags that are default-off, so this
-// fixture enables them — otherwise the rows would stay hidden regardless of
-// placement.
+// roam-184: the two sub-toggles ride under the roamux row for Left/Right. In
+// M159 expand-on-hover is unconditionally enabled and the everything-menu
+// button toggle is gated on !organizer_panel::kOrganizerPanel.
 class RoamuxSubTogglesTest : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxSubTogglesTest() {
-    // ::tabs::kVerticalTabs is required because
-    // IsVerticalTabsExpandOnHoverFeatureEnabled() (which backs the
-    // showVerticalTabsExpandOnHoverEnabled loadTimeData bool) is
-    // IsVerticalTabsFeatureEnabled() && kVerticalTabsExpandOnHover — self-
-    // contained rather than relying on the field-trial testing config.
-    features_.InitWithFeatures(
-        {features::kTabStripPosition, ::tabs::kVerticalTabs,
-         ::tabs::kVerticalTabsExpandOnHover, tab_groups::kProjectsPanel},
-        {});
+    features_.InitWithFeatures({features::kTabStripPosition},
+                               {organizer_panel::kOrganizerPanel});
   }
 
  protected:
@@ -311,7 +301,7 @@ class RoamuxSubTogglesTest : public roamux::test::RoamuxBrowserTest {
 IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest,
                        HiddenForHorizontalShownForVerticalLive) {
   content::WebContents* web_contents = NavigateToAppearance();
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
 
   // Top: sub-toggles hidden (present in DOM but not visible).
   prefs->SetInteger(prefs::kTabStripPosition, 0);
@@ -337,7 +327,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest, TogglesRoundTripUpstreamPrefs) {
   content::WebContents* web_contents = NavigateToAppearance();
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   prefs->SetInteger(prefs::kTabStripPosition, 2);  // Left.
   ASSERT_EQ(true,
             content::EvalJs(web_contents, WaitForVisibleIdScript(
@@ -361,31 +351,39 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest, TogglesRoundTripUpstreamPrefs) {
       )",
                                                             id.c_str()));
   };
+  // M159 registers kVerticalTabsExpandOnHoverEnabled with default=true; assert
+  // the click toggles whatever the initial value is so the test proves the
+  // Settings toggle round-trips the upstream pref regardless of default.
+  const bool hover_before =
+      prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled);
   EXPECT_EQ("ok", click("roamuxExpandOnHover"));
-  for (int i = 0; i < 1000 && !prefs->GetBoolean(
-                                  ::prefs::kVerticalTabsExpandOnHoverEnabled);
+  for (int i = 0;
+       i < 1000 &&
+       prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled) ==
+           hover_before;
        ++i) {
     base::RunLoop().RunUntilIdle();
   }
-  EXPECT_TRUE(prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled));
+  EXPECT_EQ(!hover_before,
+            prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled));
 
   EXPECT_EQ("ok", click("roamuxShowOrganizer"));
   for (int i = 0;
-       i < 1000 && prefs->GetBoolean(::prefs::kProjectsPanelPinnedToTabstrip);
+       i < 1000 && prefs->GetBoolean(::prefs::kEverythingMenuPinnedToTabstrip);
        ++i) {
     base::RunLoop().RunUntilIdle();
   }
-  EXPECT_FALSE(prefs->GetBoolean(::prefs::kProjectsPanelPinnedToTabstrip));
+  EXPECT_FALSE(prefs->GetBoolean(::prefs::kEverythingMenuPinnedToTabstrip));
 }
 
-// Guard-off: roamux flag on, upstream sub-feature flags explicitly OFF → the
-// rows stay hidden even for Left (the upstream feature guards are preserved).
+// Guard-off: roamux flag on, upstream organizer_panel::kOrganizerPanel ON →
+// showEverythingMenuToggle_() is false so #roamuxShowOrganizer stays hidden
+// even for Left (the upstream feature guard is preserved).
 class RoamuxSubTogglesGuardOffTest : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxSubTogglesGuardOffTest() {
     features_.InitWithFeatures(
-        {features::kTabStripPosition},
-        {::tabs::kVerticalTabsExpandOnHover, tab_groups::kProjectsPanel});
+        {features::kTabStripPosition, organizer_panel::kOrganizerPanel}, {});
   }
 
  protected:
@@ -400,12 +398,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesGuardOffTest,
       browser()->tab_strip_model()->GetActiveWebContents();
   EXPECT_EQ(true,
             content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
-  browser()->profile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitUntilHiddenIdScript(
-                                              "roamuxExpandOnHover", 20)));
-  // Also the organizer row — proves the showTabSearchEnabled_/
-  // showProjectsPanelEnabled_ guards are preserved.
+  browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
+  // Proves the upstream showEverythingMenuToggle_() guard is preserved.
   EXPECT_EQ(true,
             content::EvalJs(web_contents, WaitUntilHiddenIdScript(
                                               "roamuxShowOrganizer", 20)));
@@ -414,8 +408,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesGuardOffTest,
 class RoamuxUpstreamRowStockTest : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxUpstreamRowStockTest() {
-    features_.InitWithFeatures({::tabs::kVerticalTabs},
-                               {features::kTabStripPosition});
+    features_.InitWithFeatures({}, {features::kTabStripPosition});
   }
 
  protected:

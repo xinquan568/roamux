@@ -40,8 +40,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_view.h"
-#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
 #include "components/split_tabs/split_tab_visual_data.h"
@@ -69,18 +69,16 @@ using ::tab_groups::TabGroupId;
 
 class NewTabPositionTestBase : public test::RoamuxBrowserTest {
  protected:
-  NewTabPositionTestBase(bool roamux_feature_on, bool upstream_feature_on) {
-    std::vector<base::test::FeatureRef> enabled;
-    std::vector<base::test::FeatureRef> disabled;
-    (roamux_feature_on ? enabled : disabled)
-        .push_back(features::kNewTabPosition);
-    (upstream_feature_on ? enabled : disabled)
-        .push_back(::features::kNewTabAddsToActiveGroup);
-    features_.InitWithFeatures(enabled, disabled);
+  explicit NewTabPositionTestBase(bool roamux_feature_on) {
+    if (roamux_feature_on) {
+      features_.InitAndEnableFeature(features::kNewTabPosition);
+    } else {
+      features_.InitAndDisableFeature(features::kNewTabPosition);
+    }
   }
 
   TabStripModel* model() { return browser()->tab_strip_model(); }
-  PrefService* prefs() { return browser()->profile()->GetPrefs(); }
+  PrefService* prefs() { return browser()->GetProfile()->GetPrefs(); }
   void SetMode(NewTabPosition mode) { SetNewTabPosition(prefs(), mode); }
 
   void AddTabs(int count) {
@@ -154,22 +152,13 @@ class NewTabPositionTestBase : public test::RoamuxBrowserTest {
 class RoamuxNewTabPositionTest : public NewTabPositionTestBase {
  public:
   RoamuxNewTabPositionTest()
-      : NewTabPositionTestBase(/*roamux_feature_on=*/true,
-                               /*upstream_feature_on=*/true) {}
+      : NewTabPositionTestBase(/*roamux_feature_on=*/true) {}
 };
 
 class RoamuxNewTabPositionFlagOffTest : public NewTabPositionTestBase {
  public:
   RoamuxNewTabPositionFlagOffTest()
-      : NewTabPositionTestBase(/*roamux_feature_on=*/false,
-                               /*upstream_feature_on=*/true) {}
-};
-
-class RoamuxNewTabPositionUpstreamOffTest : public NewTabPositionTestBase {
- public:
-  RoamuxNewTabPositionUpstreamOffTest()
-      : NewTabPositionTestBase(/*roamux_feature_on=*/true,
-                               /*upstream_feature_on=*/false) {}
+      : NewTabPositionTestBase(/*roamux_feature_on=*/false) {}
 };
 
 // ---- the two unpinned sentinels -------------------------------------------
@@ -183,7 +172,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionDefaultTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionDefaultTest,
                        PrefDefaultsToEndOfActiveGroup) {
-  PrefService* prefs = browser()->profile()->GetPrefs();
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
   EXPECT_EQ(1, prefs->GetInteger(prefs::kNewTabPosition));
   EXPECT_EQ(NewTabPosition::kEndOfActiveGroup, GetNewTabPosition(prefs));
 }
@@ -679,37 +668,15 @@ IN_PROC_BROWSER_TEST_F(
 
 // ---- flag precedence --------------------------------------------------------
 
-// kNewTabPosition OFF: the pref is never read; the stock patch-0067 path.
+// kNewTabPosition OFF: the pref is never read; falls through to upstream M159
+// stock (end of strip, ungrouped — upstream removed kNewTabAddsToActiveGroup).
 IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionFlagOffTest, PrefIgnoredStockPath) {
-  const TabGroupId group = SetUpT4();
-  SetMode(NewTabPosition::kAfterActiveTab);
-  model()->ActivateTabAt(1);
-  content::WebContents* n = NewTabViaCommand();
-  ASSERT_EQ(5, model()->count());
-  ExpectPlacement(n, 3, group);
-}
-
-// end_of_active_group keeps honouring an explicit upstream opt-out.
-IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionUpstreamOffTest,
-                       EndOfActiveGroupHonoursUpstreamOptOut) {
   SetUpT4();
-  SetMode(NewTabPosition::kEndOfActiveGroup);
+  SetMode(NewTabPosition::kAfterActiveTab);
   model()->ActivateTabAt(1);
   content::WebContents* n = NewTabViaCommand();
   ASSERT_EQ(5, model()->count());
   ExpectPlacement(n, 4, std::nullopt);
-}
-
-// after_active_tab ignores the upstream flag: an adjacent in-group tab cannot
-// be ungrouped.
-IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionUpstreamOffTest,
-                       AfterActiveTabIgnoresUpstreamOptOut) {
-  const TabGroupId group = SetUpT4();
-  SetMode(NewTabPosition::kAfterActiveTab);
-  model()->ActivateTabAt(1);
-  content::WebContents* n = NewTabViaCommand();
-  ASSERT_EQ(5, model()->count());
-  ExpectPlacement(n, 2, group);
 }
 
 // ---- the NewTabTypes gate ---------------------------------------------------
@@ -724,14 +691,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionTest, NewTabButtonRouteHonoursMode) {
 }
 
 // kNoUserAction (the last-grouped-tab-close safety tab, web-app reparenting)
-// stays on the stock path even with the feature on.
+// stays on the upstream M159 stock path (end of strip) even with the flag on.
 IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionTest, NoUserActionRouteStaysStock) {
-  const TabGroupId group = SetUpT4();
+  SetUpT4();
   SetMode(NewTabPosition::kAfterActiveTab);
   model()->ActivateTabAt(1);
   content::WebContents* n = NewTabViaType(NewTabTypes::kNoUserAction);
   ASSERT_EQ(5, model()->count());
-  ExpectPlacement(n, 3, group);
+  ExpectPlacement(n, 4, std::nullopt);
 }
 
 // ---- accepted affected consumers (frozen analysis, risk 7) ------------------
@@ -805,28 +772,27 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionTest,
 
 // ---- vertical strip scroll sanity (verify only — no scroll code is added) ---
 
-// Depth-first collection of the strip's VerticalTabViews. While tabs are only
+// Depth-first collection of the strip's TabViews. While tabs are only
 // ever APPENDED (all unpinned, ungrouped) the children order is the model
 // order, so the i-th collected view is tab i; after a mid-strip insertion the
 // new view is appended to the children list, so post-insertion lookups go
-// through IsActive() instead (FindActiveVerticalTabView).
-void CollectVerticalTabViews(views::View* root,
-                             std::vector<VerticalTabView*>* out) {
-  if (auto* tab_view = views::AsViewClass<VerticalTabView>(root)) {
+// through IsActive() instead (FindActiveTabView).
+void CollectTabViews(views::View* root, std::vector<TabView*>* out) {
+  if (auto* tab_view = views::AsViewClass<TabView>(root)) {
     out->push_back(tab_view);
     return;
   }
   for (views::View* child : root->children()) {
-    CollectVerticalTabViews(child, out);
+    CollectTabViews(child, out);
   }
 }
 
-VerticalTabView* FindActiveVerticalTabView(views::View* root) {
-  if (auto* tab_view = views::AsViewClass<VerticalTabView>(root)) {
+TabView* FindActiveTabView(views::View* root) {
+  if (auto* tab_view = views::AsViewClass<TabView>(root)) {
     return tab_view->IsActive() ? tab_view : nullptr;
   }
   for (views::View* child : root->children()) {
-    if (VerticalTabView* hit = FindActiveVerticalTabView(child)) {
+    if (TabView* hit = FindActiveTabView(child)) {
       return hit;
     }
   }
@@ -849,9 +815,7 @@ class RoamuxNewTabPositionVerticalScrollTest : public test::RoamuxBrowserTest {
  public:
   RoamuxNewTabPositionVerticalScrollTest() {
     features_.InitWithFeatures(
-        {features::kNewTabPosition, ::features::kNewTabAddsToActiveGroup,
-         features::kTabStripPosition},
-        {});
+        {features::kNewTabPosition, features::kTabStripPosition}, {});
   }
 
  protected:
@@ -869,26 +833,26 @@ class RoamuxNewTabPositionVerticalScrollTest : public test::RoamuxBrowserTest {
     return views::View::ConvertRectToTarget(tab_view, scroll_view->contents(),
                                             tab_view->GetLocalBounds());
   }
-  std::vector<VerticalTabView*> TabViews() {
-    std::vector<VerticalTabView*> views;
-    CollectVerticalTabViews(browser_view(), &views);
+  std::vector<TabView*> TabViews() {
+    std::vector<TabView*> views;
+    CollectTabViews(browser_view(), &views);
     return views;
   }
   // The rows this test measures: the tab views inside the unpinned scroll
   // view's contents.
-  std::vector<VerticalTabView*> UnpinnedRows(views::ScrollView* scroll_view) {
-    std::vector<VerticalTabView*> rows;
-    CollectVerticalTabViews(scroll_view->contents(), &rows);
+  std::vector<TabView*> UnpinnedRows(views::ScrollView* scroll_view) {
+    std::vector<TabView*> rows;
+    CollectTabViews(scroll_view->contents(), &rows);
     return rows;
   }
   // True once every unpinned row is at its preferred height: the predicate
-  // upstream's scroll-into-view waits on (vertical_tab_strip_view.cc), i.e. the
+  // upstream's scroll-into-view waits on (tab_strip_view.cc), i.e. the
   // insert slide of TabCollectionAnimatingLayoutManager has finished. A row
   // still sliding in is 0 to 30 px tall, so reading earlier can make the strip
   // look fuller than it is (roam-307).
   bool UnpinnedRowsSettled(views::ScrollView* scroll_view) {
-    const std::vector<VerticalTabView*> rows = UnpinnedRows(scroll_view);
-    return !rows.empty() && std::ranges::all_of(rows, [](VerticalTabView* v) {
+    const std::vector<TabView*> rows = UnpinnedRows(scroll_view);
+    return !rows.empty() && std::ranges::all_of(rows, [](TabView* v) {
       return v->height() == v->GetPreferredSize().height();
     });
   }
@@ -904,7 +868,7 @@ class RoamuxNewTabPositionVerticalScrollTest : public test::RoamuxBrowserTest {
   // The height every settled unpinned row shares; 0 (with a failure) if they
   // differ, so "N rows of overflow" is measured, not assumed.
   int UniformRowHeight(views::ScrollView* scroll_view) {
-    const std::vector<VerticalTabView*> rows = UnpinnedRows(scroll_view);
+    const std::vector<TabView*> rows = UnpinnedRows(scroll_view);
     if (rows.empty()) {
       ADD_FAILURE() << "no unpinned rows";
       return 0;
@@ -927,14 +891,14 @@ class RoamuxNewTabPositionVerticalScrollTest : public test::RoamuxBrowserTest {
 IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionVerticalScrollTest,
                        NewTabAfterActiveIsFullyVisible) {
   TabStripModel* const model = browser()->tab_strip_model();
-  PrefService* const prefs = browser()->profile()->GetPrefs();
+  PrefService* const prefs = browser()->GetProfile()->GetPrefs();
   SetTabStripPlacement(prefs, TabStripPlacement::kLeft);
   Layout();
-  auto* strip = views::AsViewClass<VerticalTabStripView>(
-      FindViewByClassName(browser_view(), "VerticalTabStripView"));
+  auto* strip = views::AsViewClass<TabStripView>(
+      FindViewByClassName(browser_view(), "TabStripView"));
   ASSERT_NE(nullptr, strip);
   views::ScrollView* const scroll_view =
-      strip->unpinned_tabs_scroll_view_for_testing();
+      strip->GetUnpinnedTabsScrollViewForTesting();
   ASSERT_NE(nullptr, scroll_view);
 
   // Overflow the unpinned scroll view by at least three rows, however tall
@@ -960,7 +924,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionVerticalScrollTest,
   }
   model->ActivateTabAt(0);
   ASSERT_NO_FATAL_FAILURE(Settle(scroll_view));
-  const std::vector<VerticalTabView*> views = TabViews();
+  const std::vector<TabView*> views = TabViews();
   ASSERT_EQ(static_cast<size_t>(model->count()), views.size());
   const gfx::Rect viewport = scroll_view->GetVisibleRect();
   ASSERT_LT(viewport.height(), scroll_view->contents()->bounds().height())
@@ -988,8 +952,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionVerticalScrollTest,
   ASSERT_EQ(last_visible + 1, model->active_index());
   ASSERT_NO_FATAL_FAILURE(Settle(scroll_view));
   ASSERT_EQ(static_cast<size_t>(model->count()), TabViews().size());
-  VerticalTabView* const new_tab_view =
-      FindActiveVerticalTabView(browser_view());
+  TabView* const new_tab_view = FindActiveTabView(browser_view());
   ASSERT_NE(nullptr, new_tab_view);
   EXPECT_NE(new_tab_view, views[last_visible]);
   EXPECT_TRUE(scroll_view->GetVisibleRect().Contains(

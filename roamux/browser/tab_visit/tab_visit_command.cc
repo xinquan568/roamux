@@ -29,12 +29,12 @@
 namespace roamux::tab_visit {
 
 namespace {
-TabVisitTraversalCoordinator* CoordinatorFor(Browser* browser) {
+TabVisitTraversalCoordinator* CoordinatorFor(BrowserWindowInterface* browser) {
   if (!browser || !base::FeatureList::IsEnabled(features::kTabVisitNav)) {
     return nullptr;
   }
   TabVisitTraversalCoordinator* coordinator =
-      TabVisitTraversalCoordinatorFactory::GetForProfile(browser->profile());
+      TabVisitTraversalCoordinatorFactory::GetForProfile(browser->GetProfile());
   // roam-27: lazily inject the reopen action the first time the ui layer
   // reaches the coordinator (it cannot reach TabRestoreService itself without a
   // GN cycle). Idempotent — has_reopen_fn() guards re-binding.
@@ -45,23 +45,23 @@ TabVisitTraversalCoordinator* CoordinatorFor(Browser* browser) {
 }
 }  // namespace
 
-bool CanTabVisitBack(Browser* browser) {
+bool CanTabVisitBack(BrowserWindowInterface* browser) {
   TabVisitTraversalCoordinator* coordinator = CoordinatorFor(browser);
   return coordinator && coordinator->CanGoBack();
 }
 
-bool CanTabVisitForward(Browser* browser) {
+bool CanTabVisitForward(BrowserWindowInterface* browser) {
   TabVisitTraversalCoordinator* coordinator = CoordinatorFor(browser);
   return coordinator && coordinator->CanGoForward();
 }
 
-void TabVisitBack(Browser* browser) {
+void TabVisitBack(BrowserWindowInterface* browser) {
   if (TabVisitTraversalCoordinator* coordinator = CoordinatorFor(browser)) {
     coordinator->StepBack();
   }
 }
 
-void TabVisitForward(Browser* browser) {
+void TabVisitForward(BrowserWindowInterface* browser) {
   if (TabVisitTraversalCoordinator* coordinator = CoordinatorFor(browser)) {
     coordinator->StepForward();
   }
@@ -76,14 +76,14 @@ bool ReopenClosedTabByUid(BrowserWindowInterface* target,
   Profile* profile = target->GetProfile();
   // BrowserLiveTabContext is-a sessions::LiveTabContext (the upcast is why this
   // shim lives in //chrome/browser/ui).
-  sessions::LiveTabContext* context = target->GetFeatures().live_tab_context();
+  sessions::LiveTabContext* context = BrowserLiveTabContext::From(target);
   if (!context) {
     return false;
   }
 
   // 1. EXACT reopen — find the closed entry whose uid extra_data matches and
   //    restore precisely that tab (uid disambiguates same-URL siblings). Use
-  //    WindowOpenDisposition::UNKNOWN so the entry's saved placement is
+  //    WindowOpenDisposition::kUnknown so the entry's saved placement is
   //    honored; the coordinator re-resolves + activates the reopened tab
   //    afterwards.
   if (sessions::TabRestoreService* svc =
@@ -93,7 +93,7 @@ bool ReopenClosedTabByUid(BrowserWindowInterface* target,
         auto it = entry->extra_data.find(tabs::TabUidTabHelper::kExtraDataKey);
         if (it != entry->extra_data.end() && it->second == uid) {
           svc->RestoreEntryById(context, entry->id,
-                                WindowOpenDisposition::UNKNOWN);
+                                WindowOpenDisposition::kUnknown);
           return true;
         }
         continue;
@@ -106,7 +106,7 @@ bool ReopenClosedTabByUid(BrowserWindowInterface* target,
           auto it = tab->extra_data.find(tabs::TabUidTabHelper::kExtraDataKey);
           if (it != tab->extra_data.end() && it->second == uid) {
             svc->RestoreEntryById(context, tab->id,
-                                  WindowOpenDisposition::UNKNOWN);
+                                  WindowOpenDisposition::kUnknown);
             return true;
           }
         }

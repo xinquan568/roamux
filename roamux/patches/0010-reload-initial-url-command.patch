@@ -1,62 +1,88 @@
 diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
-index b36306e291..affce00e7f 100644
+index 0756115..70c2acb 100644
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -81,6 +81,8 @@
- #define IDC_TOGGLE_VERTICAL_TABS        34056
- #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34057
- #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34058
+@@ -93,6 +93,8 @@
+ #define IDC_REORDER_TAB_STRIP_ITEM_LEFT 34066
+ #define IDC_REORDER_TAB_STRIP_ITEM_RIGHT 34067
+ #endif  // BUILDFLAG(IS_ANDROID)
 +// Roamux (roam-12): reload the tab's captured initial URL.
-+#define IDC_RELOAD_INITIAL_URL          34059
++#define IDC_RELOAD_INITIAL_URL          34068
  
  // Web app window commands
- #define IDC_COPY_URL                    34060
+ #define IDC_COPY_URL                    34071
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 8efc130..92bc1c1 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -300,6 +300,7 @@ if (!is_android) {
+     deps = [
+       ":browser_actions",
+       ":browser_command_controller",
++      ":browser_command_controller_impl",
+       ":browser_commands",
+       ":browser_select_file_dialog_controller",
+       ":browser_window_header",
+@@ -673,7 +674,13 @@ if (!is_android) {
+   }
+ 
+   source_set("browser_command_controller_impl") {
+-    sources = [ "browser_command_controller.cc" ]
++    sources = [
++      "browser_command_controller.cc",
++      # Roamux (roam-12): the reload-initial-url command behavior (needs
++      # Browser*; roamux-owned files compiled into this target, 0009-precedent).
++      "//roamux/browser/tabs/reload_initial_url_command.cc",
++      "//roamux/browser/tabs/reload_initial_url_command.h",
++    ]
+     public_deps = [ ":browser_command_controller" ]
+     deps = [
+       ":accelerator_table",
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 61e834cfb3..b39908db48 100644
+index 9c46985..e2e24ad 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -54,6 +54,7 @@
- #include "chrome/browser/ui/browser.h"
+@@ -63,6 +63,7 @@
+ #include "chrome/browser/ui/actions/command_action_updater.h"
  #include "chrome/browser/ui/browser_actions.h"
  #include "chrome/browser/ui/browser_commands.h"
 +#include "roamux/browser/tabs/reload_initial_url_command.h"
  #include "chrome/browser/ui/browser_element_identifiers.h"
- #include "chrome/browser/ui/browser_finder.h"
+ #include "chrome/browser/ui/browser_select_file_dialog_controller.h"
  #include "chrome/browser/ui/browser_window.h"
-@@ -661,6 +662,10 @@ bool BrowserCommandController::ExecuteCommandWithDisposition(
-     case IDC_TOGGLE_VERTICAL_TABS:
-       ToggleVerticalTabs(browser_);
+@@ -760,6 +761,9 @@ void BrowserCommandController::HandleCommandWithDisposition(
+ #endif  // !BUILDFLAG(IS_MAC)
+       ToggleCollapseVerticalTabs(browser_);
        break;
-+    // Roamux (roam-12): reload the captured initial URL.
 +    case IDC_RELOAD_INITIAL_URL:
 +      roamux::tabs::ReloadInitialUrl(browser_);
 +      break;
      case IDC_VERTICAL_TABS_SEND_FEEDBACK:
        chrome::ShowFeedbackPage(browser_, feedback::kFeedbackSourceVerticalTabs,
                                 /*description_template=*/"",
-@@ -1599,6 +1604,9 @@ void BrowserCommandController::InitCommandState() {
-   command_updater_.UpdateCommandEnabled(IDC_VERTICAL_TABS_SEND_FEEDBACK, true);
-   command_updater_.UpdateCommandEnabled(
+@@ -1853,6 +1857,9 @@ void BrowserCommandController::InitCommandState() {
        IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER, true);
+   command_updater_->UpdateCommandEnabled(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE,
+                                          true);
 +  // Roamux (roam-12): dynamic — refreshed in UpdateCommandsForTabState.
-+  command_updater_.UpdateCommandEnabled(
++  command_updater_->UpdateCommandEnabled(
 +      IDC_RELOAD_INITIAL_URL, roamux::tabs::CanReloadInitialUrl(browser_));
  #if BUILDFLAG(IS_CHROMEOS)
-   command_updater_.UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
-   command_updater_.UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
-@@ -1958,6 +1966,10 @@ void BrowserCommandController::UpdateCommandsForTabState() {
+   command_updater_->UpdateCommandEnabled(IDC_TOGGLE_MULTITASK_MENU, true);
+   command_updater_->UpdateCommandEnabled(IDC_MINIMIZE_WINDOW, true);
+@@ -2245,6 +2252,10 @@ void BrowserCommandController::UpdateCommandsForTabState() {
  
    content::WebContents* current_web_contents =
        browser_->tab_strip_model()->GetActiveWebContents();
 +
 +  // Roamux (roam-12): the reload-initial-url command follows the active tab.
-+  command_updater_.UpdateCommandEnabled(
++  command_updater_->UpdateCommandEnabled(
 +      IDC_RELOAD_INITIAL_URL, roamux::tabs::CanReloadInitialUrl(browser_));
    if (!current_web_contents) {  // May be NULL during tab restore.
      return;
    }
 diff --git a/chrome/browser/ui/cocoa/accelerators_cocoa.mm b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
-index 3c40f982b3..f3bf6526f1 100644
+index 7182077..5124aa8 100644
 --- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
 +++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
 @@ -95,6 +95,11 @@ const struct AcceleratorMapping {
@@ -71,21 +97,50 @@ index 3c40f982b3..f3bf6526f1 100644
      {IDC_ZOOM_NORMAL, ui::EF_COMMAND_DOWN, ui::VKEY_0},
      {IDC_HOME, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_H},
      {IDC_BACK, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_4},
-diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index caced0b..e1f3712 100644
---- a/chrome/browser/ui/BUILD.gn
-+++ b/chrome/browser/ui/BUILD.gn
-@@ -5699,6 +5699,13 @@ static_library("ui") {
-     allow_circular_includes_from +=
-         [ "//chrome/browser/ui/webui/tab_strip_internals:impl" ]
-   }
-+
-+  # Roamux (roam-12): the reload-initial-url command behavior (needs
-+  # Browser*; roamux-owned files compiled into this target, 0009-precedent).
-+  sources += [
-+    "//roamux/browser/tabs/reload_initial_url_command.cc",
-+    "//roamux/browser/tabs/reload_initial_url_command.h",
-+  ]
- }
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index 04e31117fc..c9f3d2fd50 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -290,6 +290,8 @@
+   E(kActionShowPaymentsChurnedUsersBubble) \
+   /*Contextual Tasks*/ \
+   E(kActionContextualTasksCloseSidePanel) \
++  /*Roamux*/ \
++  E(kActionRoamuxReloadInitialUrl, IDC_RELOAD_INITIAL_URL) \
  
- # These are the dependencies for the "ui" target that are outside of
+ #if BUILDFLAG(IS_CHROMEOS)
+ #define CHROME_PLATFORM_SPECIFIC_ACTION_IDS \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 66af63af26..4192ee3626 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -249,6 +249,7 @@
+ #include "components/vector_icons/vector_icons.h"
+ #include "components/webapps/browser/installable/installable_metrics.h"
+ #include "printing/buildflags/buildflags.h"
++#include "roamux/browser/tabs/reload_initial_url_command.h"
+ #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
+ #include "ui/accessibility/accessibility_features.h"
+ #include "ui/actions/actions.h"
+@@ -1394,6 +1395,21 @@ void BrowserActions::InitializeChromeMenuActions() {
+               ui::kColorIcon))
+           .Build());
+ 
++  // Roamux (roam-12, roam-25, roam-214, roam-269): register declarative
++  // ActionItems so CommandActionUpdater supports and dispatches Roamux IDC_*
++  // commands when kUseActionsForBrowserCommands is active.
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                roamux::tabs::ReloadInitialUrl(bwi);
++              },
++              bwi))
++          .SetActionId(kActionRoamuxReloadInitialUrl)
++          .SetEnabled(false)
++          .Build());
++
+   if (organizer_panel::IsOrganizerPanelFeatureEnabled()) {
+     root_action_item_->AddChild(
+         actions::ActionItem::Builder(

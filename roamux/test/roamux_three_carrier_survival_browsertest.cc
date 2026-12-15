@@ -77,7 +77,7 @@ class ThreeCarrierTest : public roamux::test::RoamuxBrowserTest {
     return browser()->tab_strip_model()->GetActiveWebContents();
   }
   content::StoragePartition* partition() {
-    return browser()->profile()->GetDefaultStoragePartition();
+    return browser()->GetProfile()->GetDefaultStoragePartition();
   }
   void ForceInitIdb() {
     mojo::Remote<storage::mojom::IndexedDBControlTest> t;
@@ -109,7 +109,7 @@ IN_PROC_BROWSER_TEST_F(ThreeCarrierTest,
 
   base::ScopedAllowBlockingForTesting allow_blocking;
   // Snapshot the file carriers (localStorage + IndexedDB) into an "Edge" dir.
-  const base::FilePath src_profile = browser()->profile()->GetPath();
+  const base::FilePath src_profile = browser()->GetProfile()->GetPath();
   base::ScopedTempDir edge;
   ASSERT_TRUE(edge.CreateUniqueTempDir());
   ASSERT_TRUE(base::CopyDirectory(
@@ -148,7 +148,7 @@ IN_PROC_BROWSER_TEST_F(ThreeCarrierTest,
     ASSERT_TRUE(c2.Wait());
   }
 
-  RoamuxOriginStorageImportStage ls_stage(edge.GetPath(), browser()->profile());
+  RoamuxOriginStorageImportStage ls_stage(edge.GetPath(), browser()->GetProfile());
   base::test::TestFuture<size_t> ls_done;
   ls_stage.Import(ls_done.GetCallback());
   EXPECT_GE(ls_done.Get(), 1u);

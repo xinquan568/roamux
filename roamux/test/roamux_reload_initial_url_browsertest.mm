@@ -48,7 +48,7 @@ class RoamuxReloadInitialUrlTest : public roamux::test::RoamuxBrowserTest {
   }
 
   chrome::BrowserCommandController* command_controller() {
-    return browser()->GetFeatures().browser_command_controller();
+    return chrome::BrowserCommandController::From(browser());
   }
 
   base::test::ScopedFeatureList features_;
@@ -80,7 +80,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxReloadInitialUrlTest,
   EXPECT_TRUE(command_controller()->IsCommandEnabled(IDC_RELOAD_INITIAL_URL));
 
   // A fresh NTP tab has no initial URL -> disabled.
-  chrome::NewTab(browser());
+  chrome::NewTab(browser(), NewTabTypes::kNewTabCommand);
   base::RunLoop().RunUntilIdle();
   EXPECT_FALSE(command_controller()->IsCommandEnabled(IDC_RELOAD_INITIAL_URL));
 
@@ -115,7 +115,7 @@ class RoamuxReloadInitialUrlFlagOffTest
 
 IN_PROC_BROWSER_TEST_F(RoamuxReloadInitialUrlFlagOffTest, DisabledWhenFlagOff) {
   EXPECT_FALSE(
-      browser()->GetFeatures().browser_command_controller()->IsCommandEnabled(
+      chrome::BrowserCommandController::From(browser())->IsCommandEnabled(
           IDC_RELOAD_INITIAL_URL));
 }
 

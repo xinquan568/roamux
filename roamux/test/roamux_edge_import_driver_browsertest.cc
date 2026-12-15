@@ -67,7 +67,7 @@ class RoamuxEdgeImportDriverTestBase : public roamux::test::RoamuxBrowserTest {
     return browser()->tab_strip_model()->GetActiveWebContents();
   }
   content::StoragePartition* partition() {
-    return browser()->profile()->GetDefaultStoragePartition();
+    return browser()->GetProfile()->GetDefaultStoragePartition();
   }
   base::FilePath EdgeDefaultDir(const base::FilePath& app_data_root) {
     return app_data_root.Append(FILE_PATH_LITERAL("Microsoft Edge"))
@@ -120,7 +120,7 @@ class RoamuxEdgeImportDriverTestBase : public roamux::test::RoamuxBrowserTest {
   void SnapshotEdgeInto(const base::FilePath& app_data_root,
                         const base::FilePath& dst) {
     base::ScopedAllowBlockingForTesting allow_blocking;
-    const base::FilePath src = browser()->profile()->GetPath();
+    const base::FilePath src = browser()->GetProfile()->GetPath();
     ASSERT_TRUE(base::CreateDirectory(dst));
     ASSERT_TRUE(base::CopyDirectory(
         src.Append(FILE_PATH_LITERAL("Local Storage")),
@@ -149,7 +149,7 @@ class RoamuxEdgeImportDriverTestBase : public roamux::test::RoamuxBrowserTest {
     ASSERT_TRUE(probe.found)
         << "localStorage seed not readable from the snapshot (missing or "
            "unreadable)."
-        << "\n  live=" << browser()->profile()->GetPath()
+        << "\n  live=" << browser()->GetProfile()->GetPath()
         << probe.Describe(snapshot_profile);
   }
 
@@ -177,7 +177,7 @@ class RoamuxEdgeImportDriverTestBase : public roamux::test::RoamuxBrowserTest {
   EdgeImportReport RunDriver(const base::FilePath& app_data_root,
                              const base::FilePath& profile_dir,
                              uint16_t items) {
-    RoamuxEdgeImportDriver driver(browser()->profile(), app_data_root,
+    RoamuxEdgeImportDriver driver(browser()->GetProfile(), app_data_root,
                                   profile_dir, items,
                                   /*keychain_for_testing=*/nullptr);
     base::test::TestFuture<EdgeImportReport> future;

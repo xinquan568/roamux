@@ -4,10 +4,9 @@
 
 #include <memory>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
-#include "base/scoped_observation.h"
-#include "chrome/browser/ui/exclusive_access/fullscreen_observer.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -16,7 +15,7 @@
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/events/event_handler.h"
 
-class Browser;
+class BrowserWindowInterface;
 class FullscreenController;
 class VerticalTabStripRegionView;
 
@@ -36,10 +35,9 @@ class TabStripPinControllerViews : public TabStripPinController::Delegate,
                                    public VerticalTabStripRoamuxObserver,
                                    public ui::EventHandler,
                                    public ui::AcceleratorTarget,
-                                   public TabStripModelObserver,
-                                   public FullscreenObserver {
+                                   public TabStripModelObserver {
  public:
-  explicit TabStripPinControllerViews(Browser* browser);
+  explicit TabStripPinControllerViews(BrowserWindowInterface* browser);
   TabStripPinControllerViews(const TabStripPinControllerViews&) = delete;
   TabStripPinControllerViews& operator=(const TabStripPinControllerViews&) =
       delete;
@@ -89,8 +87,8 @@ class TabStripPinControllerViews : public TabStripPinController::Delegate,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
 
-  // FullscreenObserver (D9 reset):
-  void OnFullscreenStateChanged() override;
+  // FullscreenController callback (D9 reset):
+  void OnFullscreenStateChanged();
 
  private:
   friend class TabStripPinControllerViewsTestApi;
@@ -101,7 +99,7 @@ class TabStripPinControllerViews : public TabStripPinController::Delegate,
   void InstallPinnedHandlers();
   void RemovePinnedHandlers();
 
-  raw_ptr<Browser> browser_;
+  raw_ptr<BrowserWindowInterface> browser_;
   raw_ptr<VerticalTabStripRegionView> region_view_ = nullptr;
   TabStripPinController core_;
 
@@ -112,8 +110,7 @@ class TabStripPinControllerViews : public TabStripPinController::Delegate,
   bool pinned_handlers_installed_ = false;
 
   PrefChangeRegistrar pref_registrar_;
-  base::ScopedObservation<FullscreenController, FullscreenObserver>
-      fullscreen_observation_{this};
+  base::CallbackListSubscription fullscreen_subscription_;
   base::CallbackListSubscription browser_close_subscription_;
   base::WeakPtrFactory<TabStripPinControllerViews> weak_factory_{this};
 };

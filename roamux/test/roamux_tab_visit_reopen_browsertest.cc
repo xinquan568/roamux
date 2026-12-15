@@ -71,7 +71,7 @@ class RoamuxTabVisitReopenTest : public roamux::test::RoamuxBrowserTest {
   TabStripModel* tabs() { return browser()->tab_strip_model(); }
   TabVisitTraversalCoordinator* coordinator() {
     return TabVisitTraversalCoordinatorFactory::GetForProfile(
-        browser()->profile());
+        browser()->GetProfile());
   }
 
   static std::string UidOf(content::WebContents* web_contents) {
@@ -98,7 +98,7 @@ class RoamuxTabVisitReopenTest : public roamux::test::RoamuxBrowserTest {
   // True if any live tab in ANY window of the profile has `uid`.
   bool IsUidLiveInProfile(const std::string& uid) {
     for (BrowserWindowInterface* b : GetAllBrowserWindowInterfaces()) {
-      if (b->GetProfile() != browser()->profile()) {
+      if (b->GetProfile() != browser()->GetProfile()) {
         continue;
       }
       TabStripModel* model = b->GetTabStripModel();
@@ -121,14 +121,14 @@ class RoamuxTabVisitReopenTest : public roamux::test::RoamuxBrowserTest {
   // the coordinator (the coordinator cannot reach TabRestoreService itself —
   // the command shim injects it lazily on first reach).
   void EnableReopen() {
-    browser()->profile()->GetPrefs()->SetBoolean(prefs::kReopenClosed, true);
+    browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kReopenClosed, true);
     tab_visit::CanTabVisitBack(browser());  // triggers the lazy injection.
     ASSERT_TRUE(coordinator()->has_reopen_fn());
   }
 
   std::vector<TabStateRow> ReadTabStates() {
     base::test::TestFuture<std::vector<TabStateRow>> future;
-    SettledVisitJournalFactory::GetForProfile(browser()->profile())
+    SettledVisitJournalFactory::GetForProfile(browser()->GetProfile())
         ->GetAllTabStates(future.GetCallback());
     return future.Take();
   }
@@ -137,7 +137,7 @@ class RoamuxTabVisitReopenTest : public roamux::test::RoamuxBrowserTest {
   // prior RecordVisit writes, so this flushes them too).
   std::vector<VisitRow> ReadVisits() {
     base::test::TestFuture<std::vector<VisitRow>> future;
-    SettledVisitJournalFactory::GetForProfile(browser()->profile())
+    SettledVisitJournalFactory::GetForProfile(browser()->GetProfile())
         ->GetVisits(future.GetCallback());
     return future.Take();
   }
@@ -158,7 +158,7 @@ class RoamuxTabVisitReopenTest : public roamux::test::RoamuxBrowserTest {
   // touches the restore list — so this is the exact-vs-fallback discriminator.
   bool RestoreEntryExistsForUid(const std::string& uid) {
     sessions::TabRestoreService* svc =
-        TabRestoreServiceFactory::GetForProfile(browser()->profile());
+        TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
     if (!svc) {
       return false;
     }
@@ -277,7 +277,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitReopenTest, EvictionFallbackReStampsUid) {
   // must run. (Empty restore list ⇒ the live uid below can only come from
   // fallback.)
   sessions::TabRestoreService* svc =
-      TabRestoreServiceFactory::GetForProfile(browser()->profile());
+      TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
   ASSERT_TRUE(svc);
   svc->ClearEntries();
   ASSERT_FALSE(RestoreEntryExistsForUid(uid_b));
@@ -317,7 +317,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitReopenTest,
 
   // A second window with TWO real-URL tabs; capture both uids so we can prove
   // only the matched one comes back.
-  Browser* w2 = CreateBrowser(browser()->profile());
+  BrowserWindowInterface* w2 = CreateBrowser(browser()->GetProfile());
   ASSERT_TRUE(AddTabAtIndexToBrowser(w2, 1, UrlB(), ui::PAGE_TRANSITION_TYPED,
                                      /*check_navigation_success=*/true));
   ASSERT_TRUE(AddTabAtIndexToBrowser(w2, 2, UrlC(), ui::PAGE_TRANSITION_TYPED,
@@ -374,7 +374,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitReopenTest, ReopenOffSkipsClosed) {
   tabs()->CloseWebContentsAt(1, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
   ASSERT_EQ(-1, LiveIndexOfUid(uid_b));
   ASSERT_FALSE(
-      browser()->profile()->GetPrefs()->GetBoolean(prefs::kReopenClosed));
+      browser()->GetProfile()->GetPrefs()->GetBoolean(prefs::kReopenClosed));
 
   coordinator()->StepBack();  // C -> (B unreachable) -> A (older live tab).
   coordinator()->Settle();

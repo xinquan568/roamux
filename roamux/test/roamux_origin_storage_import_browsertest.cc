@@ -76,7 +76,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxOriginStorageImportTest,
       blink::mojom::AncestorChainBit::kCrossSite);
   WriteFixture(edge.GetPath(), first_party, partitioned);
 
-  Profile* profile = browser()->profile();
+  Profile* profile = browser()->GetProfile();
   RoamuxOriginStorageImportStage stage(edge.GetPath(), profile);
   base::test::TestFuture<size_t> imported;
   stage.Import(imported.GetCallback());

@@ -90,7 +90,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitObserverTest, UserSelectionIsCommitted) {
 
   ActivateExisting(0, TabStripUserGestureDetails::GestureType::kOther);
 
-  EXPECT_TRUE(Contains(ReadVisitUrls(browser()->profile()), UrlA()));
+  EXPECT_TRUE(Contains(ReadVisitUrls(browser()->GetProfile()), UrlA()));
 }
 
 // An API activation (ActivateTabAt with kNone -> CHANGE_REASON_NONE) is still a
@@ -101,7 +101,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitObserverTest, ApiActivationIsCommitted) {
 
   ActivateExisting(0, TabStripUserGestureDetails::GestureType::kNone);
 
-  EXPECT_TRUE(Contains(ReadVisitUrls(browser()->profile()), UrlA()));
+  EXPECT_TRUE(Contains(ReadVisitUrls(browser()->GetProfile()), UrlA()));
 }
 
 // The HARD requirement: closing the active tab auto-selects a successor via a
@@ -112,25 +112,25 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitObserverTest,
   ASSERT_TRUE(AddTabAtIndex(1, UrlB(), ui::PAGE_TRANSITION_TYPED));
   ASSERT_EQ(1, tabs()->active_index());
   // Only kInserted has happened so far — nothing committed.
-  ASSERT_FALSE(Contains(ReadVisitUrls(browser()->profile()), UrlA()));
+  ASSERT_FALSE(Contains(ReadVisitUrls(browser()->GetProfile()), UrlA()));
 
   // Close the active tab (index 1); the model auto-activates tab 0 (UrlA).
   tabs()->CloseWebContentsAt(1, TabCloseTypes::CLOSE_USER_GESTURE);
   ASSERT_EQ(0, tabs()->active_index());
 
-  EXPECT_FALSE(Contains(ReadVisitUrls(browser()->profile()), UrlA()));
+  EXPECT_FALSE(Contains(ReadVisitUrls(browser()->GetProfile()), UrlA()));
 }
 
 // A window-close removal sequence (all kRemoved) causes no spurious commit.
 IN_PROC_BROWSER_TEST_F(RoamuxTabVisitObserverTest,
                        WindowCloseNoSpuriousCommit) {
-  Browser* second = CreateBrowser(browser()->profile());
+  BrowserWindowInterface* second = CreateBrowser(browser()->GetProfile());
   ASSERT_TRUE(ui_test_utils::NavigateToURL(second, UrlA()));
-  ASSERT_FALSE(Contains(ReadVisitUrls(browser()->profile()), UrlA()));
+  ASSERT_FALSE(Contains(ReadVisitUrls(browser()->GetProfile()), UrlA()));
 
   CloseBrowserSynchronously(second);
 
-  EXPECT_FALSE(Contains(ReadVisitUrls(browser()->profile()), UrlA()));
+  EXPECT_FALSE(Contains(ReadVisitUrls(browser()->GetProfile()), UrlA()));
 }
 
 // Empty / about:blank / NTP URLs are gated out before RecordVisit (F2).
@@ -140,7 +140,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitObserverTest, EmptyAndNtpNotRecorded) {
   ASSERT_TRUE(AddTabAtIndex(1, UrlB(), ui::PAGE_TRANSITION_TYPED));
   ActivateExisting(0, TabStripUserGestureDetails::GestureType::kOther);
 
-  const std::vector<std::string> urls = ReadVisitUrls(browser()->profile());
+  const std::vector<std::string> urls = ReadVisitUrls(browser()->GetProfile());
   EXPECT_FALSE(Contains(urls, GURL("about:blank")));
   EXPECT_TRUE(urls.empty());
 }
@@ -172,7 +172,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitObserverFlagOffTest,
       0, TabStripUserGestureDetails(
              TabStripUserGestureDetails::GestureType::kOther));
 
-  EXPECT_TRUE(ReadVisitUrls(browser()->profile()).empty());
+  EXPECT_TRUE(ReadVisitUrls(browser()->GetProfile()).empty());
 }
 
 }  // namespace

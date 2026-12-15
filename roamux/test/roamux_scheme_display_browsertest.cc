@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_view.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -51,7 +52,7 @@ class RoamuxSchemeDisplayBrowserTest : public roamux::test::RoamuxBrowserTest {
   }
 
   std::u16string displayed_text() {
-    return browser()->GetFeatures().location_bar_model()->GetFormattedFullURL();
+    return LocationBarModel::From(browser())->GetFormattedFullURL();
   }
 
   base::test::ScopedFeatureList features_;
@@ -83,8 +84,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxSchemeDisplayBrowserTest,
   ASSERT_TRUE(
       content::NavigateToURL(web_contents(), GURL("chrome://version")));
   chrome::FocusLocationBar(browser());
-  OmniboxView* omnibox =
-      browser()->window()->GetLocationBar()->GetOmniboxView();
+  OmniboxView* omnibox = BrowserView::GetBrowserViewForBrowser(browser())
+                             ->GetLocationBar()
+                             ->GetOmniboxView();
   ASSERT_TRUE(omnibox);
   const std::u16string text = omnibox->GetText();
   EXPECT_EQ(u"roamux://version", text);
@@ -177,7 +179,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxSchemeDisplayFlagOffBrowserTest,
   ASSERT_TRUE(content::NavigateToURL(wc, GURL("chrome://version")));
   EXPECT_EQ(
       u"chrome://version",
-      browser()->GetFeatures().location_bar_model()->GetFormattedFullURL());
+      LocationBarModel::From(browser())->GetFormattedFullURL());
   // Reset to a neutral entry, then prove the generic alias is inert: the
   // handled-scheme dead-end drops roamux://version without committing, so
   // the tab STAYS on about:blank (the roam-91 FlagOffIsInert shape — the

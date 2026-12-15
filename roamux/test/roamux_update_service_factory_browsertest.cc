@@ -34,7 +34,7 @@ using RoamuxUpdateServiceFactoryBrowserTest = roamux::test::RoamuxBrowserTest;
 // is false off the record and the update card degrades there.
 IN_PROC_BROWSER_TEST_F(RoamuxUpdateServiceFactoryBrowserTest,
                        RegularHasServiceOtrDoesNot) {
-  Profile* regular = browser()->profile();
+  Profile* regular = browser()->GetProfile();
   EXPECT_NE(nullptr, RoamuxUpdateServiceFactory::GetForProfile(regular));
 
   Profile* otr = regular->GetPrimaryOTRProfile(/*create_if_needed=*/true);
@@ -52,7 +52,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxUpdateServiceFactoryBrowserTest,
       pm, pm->user_data_dir().AppendASCII("roamux-updater-p2"));
 
   RoamuxUpdateService* s1 =
-      RoamuxUpdateServiceFactory::GetForProfile(browser()->profile());
+      RoamuxUpdateServiceFactory::GetForProfile(browser()->GetProfile());
   RoamuxUpdateService* s2 = RoamuxUpdateServiceFactory::GetForProfile(&p2);
   EXPECT_NE(nullptr, s1);
   EXPECT_NE(nullptr, s2);

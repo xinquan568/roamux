@@ -22,6 +22,7 @@
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
 #include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
 #include "chrome/browser/password_manager/password_manager_test_base.h"
+#include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_keyed_service_factory.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -31,6 +32,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/keyed_service/core/service_access_type.h"
+#include "components/enterprise/browser/enterprise_switches.h"
 #include "components/password_manager/core/browser/http_auth_manager.h"
 #include "components/password_manager/core/browser/http_auth_observer.h"
 #include "components/password_manager/core/browser/password_form.h"
@@ -154,7 +156,7 @@ class RoamuxProxyHandlerTest : public test::RoamuxBrowserTest {
     prefs()->ClearPref(proxy_config::prefs::kProxy);
   }
 
-  PrefService* prefs() { return browser()->profile()->GetPrefs(); }
+  PrefService* prefs() { return browser()->GetProfile()->GetPrefs(); }
 
   bool HasUserProxyValue(Profile* profile) {
     return profile->GetPrefs()
@@ -184,7 +186,7 @@ class RoamuxProxyHandlerTest : public test::RoamuxBrowserTest {
 IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
                        StateStartsAtSystemAndIsEditable) {
   const base::DictValue state =
-      MakeHandler(browser()->profile())->GetStateForTesting();
+      MakeHandler(browser()->GetProfile())->GetStateForTesting();
   EXPECT_EQ("system", Str(state, "mode"));
   EXPECT_EQ("system", Str(state, "baseOwner"));
   EXPECT_TRUE(Flag(state, "canEdit", false));
@@ -193,11 +195,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
                        CommitManualStoresAndReportsOurOwnership) {
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   const base::DictValue error =
       handler->SetForTesting(ManualFields("proxy.example", "8080"));
   ASSERT_TRUE(error.empty()) << Str(error, "reason");
-  EXPECT_TRUE(HasUserProxyValue(browser()->profile()));
+  EXPECT_TRUE(HasUserProxyValue(browser()->GetProfile()));
   const base::DictValue state = handler->GetStateForTesting();
   EXPECT_EQ("manual", Str(state, "mode"));
   EXPECT_EQ("proxy.example", Str(state, "host"));
@@ -207,17 +209,17 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
                        InvalidFieldsLeaveThePrefUntouched) {
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   const base::DictValue error =
       handler->SetForTesting(ManualFields("proxy.example", "80junk"));
   ASSERT_FALSE(error.empty());
   EXPECT_EQ("port", Str(error, "field"));
-  EXPECT_FALSE(HasUserProxyValue(browser()->profile()));
+  EXPECT_FALSE(HasUserProxyValue(browser()->GetProfile()));
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
                        AnUnknownModeIsRejectedAndChangesNothing) {
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   ASSERT_TRUE(
       handler->SetForTesting(ManualFields("proxy.example", "8080")).empty());
 
@@ -231,7 +233,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
   // The empty dictionary is the same case: no mode at all.
   EXPECT_EQ("mode", Str(handler->SetForTesting(base::DictValue()), "reason"));
 
-  EXPECT_TRUE(HasUserProxyValue(browser()->profile()))
+  EXPECT_TRUE(HasUserProxyValue(browser()->GetProfile()))
       << "a malformed mode must never clear a saved proxy";
   EXPECT_EQ("manual", Str(handler->GetStateForTesting(), "mode"));
 }
@@ -245,20 +247,20 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
   pac.Set("pac_url", "https://pac.example/proxy.pac");
   prefs()->Set(proxy_config::prefs::kProxy, base::Value(std::move(pac)));
   const base::DictValue state =
-      MakeHandler(browser()->profile())->GetStateForTesting();
+      MakeHandler(browser()->GetProfile())->GetStateForTesting();
   ASSERT_EQ("pac", Str(state, "mode"));
   EXPECT_FALSE(Flag(state, "pacMandatory", true))
       << "an absent pac_mandatory key means fallback is allowed";
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest, ResetClearsTheUserLayer) {
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   ASSERT_TRUE(
       handler->SetForTesting(ManualFields("proxy.example", "8080")).empty());
-  ASSERT_TRUE(HasUserProxyValue(browser()->profile()));
+  ASSERT_TRUE(HasUserProxyValue(browser()->GetProfile()));
   const base::DictValue error = handler->ResetForTesting();
   EXPECT_TRUE(error.empty()) << Str(error, "reason");
-  EXPECT_FALSE(HasUserProxyValue(browser()->profile()))
+  EXPECT_FALSE(HasUserProxyValue(browser()->GetProfile()))
       << "Reset must clear the user layer, not write mode:system";
   EXPECT_EQ("system", Str(handler->GetStateForTesting(), "baseOwner"));
 }
@@ -266,7 +268,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest, ResetClearsTheUserLayer) {
 IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
                        OffTheRecordRefusesBothMutations) {
   Profile* otr =
-      browser()->profile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+      browser()->GetProfile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
   auto handler = MakeHandler(otr);
   const base::DictValue set_error =
       handler->SetForTesting(ManualFields("proxy.example", "8080"));
@@ -275,7 +277,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
   const base::DictValue reset_error = handler->ResetForTesting();
   ASSERT_FALSE(reset_error.empty());
   EXPECT_EQ("incognito", Str(reset_error, "reason"));
-  EXPECT_FALSE(HasUserProxyValue(browser()->profile()));
+  EXPECT_FALSE(HasUserProxyValue(browser()->GetProfile()));
   EXPECT_FALSE(Flag(handler->GetStateForTesting(), "canEdit", true));
 }
 
@@ -284,7 +286,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
   content::TestWebUI test_web_ui;
   test_web_ui.set_web_contents(
       browser()->tab_strip_model()->GetActiveWebContents());
-  auto handler = std::make_unique<ExposedProxyHandler>(browser()->profile());
+  auto handler = std::make_unique<ExposedProxyHandler>(browser()->GetProfile());
   handler->set_web_ui(&test_web_ui);
   handler->AllowJavascriptForTesting();
   const size_t before = test_web_ui.call_data().size();
@@ -332,7 +334,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesEligibleTest,
   prefs()->Set(proxy_config::prefs::kProxyOverrideRules,
                base::Value(OneOverrideRule()));
   const base::DictValue state =
-      MakeHandler(browser()->profile())->GetStateForTesting();
+      MakeHandler(browser()->GetProfile())->GetStateForTesting();
   EXPECT_TRUE(Flag(state, "overrideRulesConfigured", false));
   EXPECT_TRUE(Flag(state, "overrideRulesActive", false))
       << "a rule the engine applies must be reported as in effect";
@@ -352,7 +354,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesEligibleTest,
   prefs()->Set(proxy_config::prefs::kProxyOverrideRules,
                base::Value(std::move(rules)));
   const base::DictValue state =
-      MakeHandler(browser()->profile())->GetStateForTesting();
+      MakeHandler(browser()->GetProfile())->GetStateForTesting();
   EXPECT_TRUE(Flag(state, "overrideRulesConfigured", false));
   EXPECT_FALSE(Flag(state, "overrideRulesActive", true));
 }
@@ -369,7 +371,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesEligibleTest,
   prefs()->Set(proxy_config::prefs::kProxyOverrideRules,
                base::Value(std::move(rules)));
   const base::DictValue state =
-      MakeHandler(browser()->profile())->GetStateForTesting();
+      MakeHandler(browser()->GetProfile())->GetStateForTesting();
   EXPECT_TRUE(Flag(state, "overrideRulesConfigured", false));
   EXPECT_FALSE(Flag(state, "overrideRulesActive", true));
 }
@@ -381,10 +383,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesEligibleTest,
 IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesEligibleTest,
                        AnExtensionSetListIsReportedWithItsOwnerAndEligibility) {
   constexpr char kExtensionId[] = "abcdefghijklmnopabcdefghijklmnop";
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
 
   ExtensionPrefValueMap* map =
-      ExtensionPrefValueMapFactory::GetForBrowserContext(browser()->profile());
+      ExtensionPrefValueMapFactory::GetForBrowserContext(browser()->GetProfile());
   ASSERT_TRUE(map);
   map->RegisterExtension(kExtensionId, base::Time::Now(), /*is_enabled=*/true,
                          /*is_incognito_enabled=*/false);
@@ -395,24 +397,18 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesEligibleTest,
                   ->FindPreference(proxy_config::prefs::kProxyOverrideRules)
                   ->IsExtensionControlled());
 
-  // Default management state: affiliated, so even an extension-set list is
-  // eligible — and upstream's predicate agrees, which is the thing we report.
-  ASSERT_TRUE(
-      prefs()->GetBoolean(proxy_config::prefs::kProxyOverrideRulesAffiliation));
-  ASSERT_TRUE(proxy_config::ProxyOverrideRulesAllowed(prefs()));
+  // Default management state: unmanaged device, so even an extension-set list
+  // is eligible — and upstream's predicate agrees, which is the thing we
+  // report.
+  policy::PolicyService* policy_service =
+      browser()->GetProfile()->GetProfilePolicyConnector()->policy_service();
+  ASSERT_TRUE(proxy_config::ProxyOverrideRulesAllowed(prefs(), policy_service));
   const base::DictValue state = handler->GetStateForTesting();
   EXPECT_TRUE(Flag(state, "overrideRulesConfigured", false));
   EXPECT_TRUE(Flag(state, "overrideRulesActive", false));
   EXPECT_EQ("extension", Str(state, "overrideRulesOwner"))
       << "the list's owner is reported separately from the base "
          "configuration's";
-
-  // CHARACTERISATION: a plain pref write cannot move affiliation, because the
-  // managed store holds it. The policy test below is where it moves.
-  prefs()->SetBoolean(proxy_config::prefs::kProxyOverrideRulesAffiliation,
-                      false);
-  EXPECT_TRUE(
-      prefs()->GetBoolean(proxy_config::prefs::kProxyOverrideRulesAffiliation));
 }
 
 // The eligibility inputs the way production moves them:
@@ -423,6 +419,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesEligibleTest,
 class RoamuxProxyOverrideRulesPolicyTest
     : public RoamuxProxyOverrideRulesEligibleTest {
  public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    RoamuxProxyOverrideRulesEligibleTest::SetUpCommandLine(command_line);
+    // M159 rejects cloud-only policies (ProxyOverrideRules) on unbranded
+    // builds unless Chrome Browser Cloud Management is enabled on the command
+    // line (mirroring chrome/browser/policy/policy_test_utils.cc).
+    command_line->AppendSwitch(switches::kEnableChromeBrowserCloudManagement);
+  }
+
   void SetUpInProcessBrowserTestFixture() override {
     RoamuxProxyOverrideRulesEligibleTest::SetUpInProcessBrowserTestFixture();
     policy_provider_.SetDefaultReturns(
@@ -457,7 +461,7 @@ class RoamuxProxyOverrideRulesPolicyTest
 
   bool ActiveIs(bool expected) {
     return base::test::RunUntil([&]() {
-      return Flag(MakeHandler(browser()->profile())->GetStateForTesting(),
+      return Flag(MakeHandler(browser()->GetProfile())->GetStateForTesting(),
                   "overrideRulesActive", !expected) == expected;
     });
   }
@@ -473,46 +477,44 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesPolicyTest,
   ApplyRulesPolicy(/*affiliated=*/true, /*enable_for_all_users=*/0);
   ASSERT_TRUE(ActiveIs(true)) << "an affiliated user's policy rules apply";
   const base::DictValue state =
-      MakeHandler(browser()->profile())->GetStateForTesting();
+      MakeHandler(browser()->GetProfile())->GetStateForTesting();
   EXPECT_TRUE(Flag(state, "overrideRulesConfigured", false));
   EXPECT_EQ("policy", Str(state, "overrideRulesOwner"));
-  ASSERT_TRUE(
-      prefs()->GetBoolean(proxy_config::prefs::kProxyOverrideRulesAffiliation));
+
+  policy::PolicyService* policy_service =
+      browser()->GetProfile()->GetProfilePolicyConnector()->policy_service();
 
   // Unaffiliated, but allowed for all users: still applied.
   ApplyRulesPolicy(/*affiliated=*/false, /*enable_for_all_users=*/1);
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return !prefs()->GetBoolean(
-        proxy_config::prefs::kProxyOverrideRulesAffiliation);
-  })) << "the policy handler must write affiliation=false";
   EXPECT_TRUE(ActiveIs(true))
       << "EnableProxyOverrideRulesForAllUsers=1 applies them even unaffiliated";
 
-  // Unaffiliated and not allowed for all users: the engine ignores the same
-  // list, so the section must stop calling it applied.
+  // Unaffiliated and not allowed for all users: in M159
+  // ProxyOverrideRulesPolicyHandler::CheckPolicySettings rejects the
+  // unaffiliated USER-scoped cloud policy outright (never writing
+  // kProxyOverrideRules or kProxyOverrideRulesScope), so user override rules
+  // are disallowed and the section stops reporting them as applied.
   ApplyRulesPolicy(/*affiliated=*/false, /*enable_for_all_users=*/0);
-  EXPECT_FALSE(proxy_config::ProxyOverrideRulesAllowed(prefs()));
+  EXPECT_FALSE(
+      proxy_config::AreUserProxyOverrideRulesAllowed(prefs(), policy_service));
   EXPECT_TRUE(ActiveIs(false))
-      << "an unaffiliated user's rules are configured but not applied";
+      << "an unaffiliated user's rules must not be applied";
 
   // And back: the answer moves in both directions.
   ApplyRulesPolicy(/*affiliated=*/false, /*enable_for_all_users=*/1);
   EXPECT_TRUE(ActiveIs(true));
 
-  // Scope is the third input: the handler writes kProxyOverrideRulesScope from
-  // the policy's own scope, and only a USER-scoped managed list is refused for
-  // an unaffiliated user. A MACHINE-scoped list is applied to everyone.
+  // Scope is the third input: an unaffiliated USER-scoped policy is rejected,
+  // whereas a MACHINE-scoped list is accepted and applied to everyone.
   ApplyRulesPolicy(/*affiliated=*/false, /*enable_for_all_users=*/0);
   ASSERT_TRUE(ActiveIs(false));
-  ASSERT_EQ(policy::POLICY_SCOPE_USER,
-            prefs()->GetInteger(proxy_config::prefs::kProxyOverrideRulesScope));
   ApplyRulesPolicy(/*affiliated=*/false, /*enable_for_all_users=*/0,
                    policy::POLICY_SCOPE_MACHINE);
   ASSERT_TRUE(base::test::RunUntil([&]() {
     return prefs()->GetInteger(proxy_config::prefs::kProxyOverrideRulesScope) ==
            policy::POLICY_SCOPE_MACHINE;
   })) << "the handler must record the policy's scope";
-  EXPECT_TRUE(proxy_config::ProxyOverrideRulesAllowed(prefs()));
+  EXPECT_TRUE(proxy_config::ProxyOverrideRulesAllowed(prefs(), policy_service));
   EXPECT_TRUE(ActiveIs(true))
       << "a machine-scoped list applies to an unaffiliated user too";
 }
@@ -530,14 +532,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesPolicyTest,
   content::TestWebUI test_web_ui;
   test_web_ui.set_web_contents(
       browser()->tab_strip_model()->GetActiveWebContents());
-  auto handler = std::make_unique<ExposedProxyHandler>(browser()->profile());
+  auto handler = std::make_unique<ExposedProxyHandler>(browser()->GetProfile());
   handler->set_web_ui(&test_web_ui);
   handler->AllowJavascriptForTesting();
   ASSERT_TRUE(
       Flag(handler->GetStateForTesting(), "overrideRulesActive", false));
 
-  // Withdraw the all-users allowance: an unaffiliated user's rules stop
-  // applying.
+  // Withdraw the all-users allowance: in M159 the unaffiliated USER-scoped
+  // policy is rejected at CheckPolicySettings, clearing the pref and pushing
+  // overrideRulesActive=false (and overrideRulesConfigured=false).
   ApplyRulesPolicy(/*affiliated=*/false, /*enable_for_all_users=*/0);
   ASSERT_TRUE(base::test::RunUntil([&]() {
     if (test_web_ui.call_data().empty()) {
@@ -551,8 +554,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesPolicyTest,
   })) << "the pushed state must carry the new answer, not just a notification";
   const base::DictValue& pushed =
       test_web_ui.call_data().back()->arg2()->GetDict();
-  EXPECT_TRUE(Flag(pushed, "overrideRulesConfigured", false))
-      << "still configured — only no longer applied";
+  EXPECT_FALSE(Flag(pushed, "overrideRulesConfigured", true))
+      << "M159 drops rejected unaffiliated user-scoped rules from prefs";
 }
 
 // The page has to learn about an eligibility change too, not only about the
@@ -562,15 +565,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesEligibleTest,
   content::TestWebUI test_web_ui;
   test_web_ui.set_web_contents(
       browser()->tab_strip_model()->GetActiveWebContents());
-  auto handler = std::make_unique<ExposedProxyHandler>(browser()->profile());
+  auto handler = std::make_unique<ExposedProxyHandler>(browser()->GetProfile());
   handler->set_web_ui(&test_web_ui);
   handler->AllowJavascriptForTesting();
   const size_t before = test_web_ui.call_data().size();
   // Writing the user value notifies the registrar even though the management
   // state keeps the effective value; what matters here is that the section is
   // told to refresh when an eligibility input moves.
-  prefs()->SetBoolean(proxy_config::prefs::kProxyOverrideRulesAffiliation,
-                      false);
+  prefs()->SetInteger(proxy_config::prefs::kEnableProxyOverrideRulesForAllUsers,
+                      1);
   ASSERT_GT(test_web_ui.call_data().size(), before)
       << "an eligibility change must not leave stale attribution on screen";
   EXPECT_EQ("roamux-proxy-state-changed",
@@ -595,7 +598,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyOverrideRulesIneligibleTest,
   prefs()->Set(proxy_config::prefs::kProxyOverrideRules,
                base::Value(OneOverrideRule()));
   const base::DictValue state =
-      MakeHandler(browser()->profile())->GetStateForTesting();
+      MakeHandler(browser()->GetProfile())->GetStateForTesting();
   EXPECT_TRUE(Flag(state, "overrideRulesConfigured", false));
   EXPECT_FALSE(Flag(state, "overrideRulesActive", true))
       << "a list the engine ignores must not be presented as controlling "
@@ -641,8 +644,8 @@ class RoamuxProxyRoutingTest : public RoamuxProxyHandlerTest {
     return BodyOf(browser()).find(error) != std::string::npos;
   }
 
-  std::string BodyOf(Browser* target) {
-    return content::EvalJs(target->tab_strip_model()->GetActiveWebContents(),
+  std::string BodyOf(BrowserWindowInterface* target) {
+    return content::EvalJs(target->GetTabStripModel()->GetActiveWebContents(),
                            "document.body.textContent")
         .ExtractString();
   }
@@ -652,7 +655,8 @@ class RoamuxProxyRoutingTest : public RoamuxProxyHandlerTest {
     return BodyOf(browser());
   }
 
-  std::string NavigateAndReadBody(Browser* target, const GURL& url) {
+  std::string NavigateAndReadBody(BrowserWindowInterface* target,
+                                  const GURL& url) {
     EXPECT_TRUE(ui_test_utils::NavigateToURL(target, url));
     return BodyOf(target);
   }
@@ -667,7 +671,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
   // The same destination, before and after: without a configuration the origin
   // answers, and with one the proxy does. Either half alone would be vacuous.
   ASSERT_EQ(kOriginMarker, NavigateAndReadBody(OriginUrl()));
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   ASSERT_TRUE(handler->SetForTesting(ProxyFields(proxy_)).empty());
   EXPECT_EQ(kProxyMarker, NavigateAndReadBody(OriginUrl()));
 }
@@ -686,7 +690,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
 // the test below both do.
 IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
                        ExplicitSystemModeStopsRoutingThroughUs) {
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   ASSERT_TRUE(handler->SetForTesting(ProxyFields(proxy_)).empty());
   ASSERT_EQ(kProxyMarker, NavigateAndReadBody(OriginUrl()));
   base::DictValue system;
@@ -699,7 +703,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
 IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest, UnreachableEndpointFailsClosed) {
   const uint16_t dead_port = proxy_.port();
   ASSERT_TRUE(proxy_.ShutdownAndWaitUntilComplete());
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   ASSERT_TRUE(handler
                   ->SetForTesting(ManualFields("127.0.0.1",
                                                base::NumberToString(dead_port)))
@@ -712,7 +716,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest, UnreachableEndpointFailsClosed) {
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
                        PacReturningDirectBypassesTheProxy) {
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   ASSERT_TRUE(handler->SetForTesting(ProxyFields(proxy_)).empty());
   ASSERT_EQ(kProxyMarker, NavigateAndReadBody(OriginUrl()));
   base::DictValue fields;
@@ -728,7 +732,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
                        MandatoryPacFailureFailsClosedNonMandatoryDoesNot) {
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   const GURL missing = origin_.GetURL("origin.example", "/no-such-file.pac");
   base::DictValue mandatory;
   mandatory.Set("mode", "pac");
@@ -750,11 +754,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
 // cannot show — an incognito window's requests actually go through it.
 IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
                        OffTheRecordInheritsAndRoutesThroughTheParentProxy) {
-  ASSERT_TRUE(MakeHandler(browser()->profile())
+  ASSERT_TRUE(MakeHandler(browser()->GetProfile())
                   ->SetForTesting(ProxyFields(proxy_))
                   .empty());
   Profile* otr =
-      browser()->profile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+      browser()->GetProfile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
   const base::DictValue state = MakeHandler(otr)->GetStateForTesting();
   EXPECT_EQ("manual", Str(state, "mode"))
       << "the OTR overlay reads the parent value";
@@ -769,7 +773,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
 // never touched by this section.
 IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
                        ProfilesRouteThroughTheirOwnProxies) {
-  ASSERT_TRUE(MakeHandler(browser()->profile())
+  ASSERT_TRUE(MakeHandler(browser()->GetProfile())
                   ->SetForTesting(ProxyFields(proxy_))
                   .empty());
 
@@ -824,7 +828,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyCommandLineProxyTest,
                        ACommandLineProxyIsNamedAndBlocksUsHonestly) {
   ASSERT_EQ(kSwitchProxyMarker, NavigateAndReadBody(OriginUrl()))
       << "the command-line proxy is what routes";
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   const base::DictValue state = handler->GetStateForTesting();
   EXPECT_EQ("command_line", Str(state, "baseOwner"))
       << "neither policy nor an extension nor this Mac's settings — the switch";
@@ -878,7 +882,7 @@ class RoamuxProxyPolicyTest : public RoamuxProxyRoutingTest {
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxyPolicyTest,
                        PolicyOutranksOurValueAndWeRefuseToWrite) {
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   ASSERT_TRUE(handler->SetForTesting(ProxyFields(user_proxy_)).empty());
   ASSERT_EQ(kUserProxyMarker, NavigateAndReadBody(OriginUrl()));
 
@@ -900,7 +904,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyPolicyTest,
   // Reset is still reachable: it removes OUR value, and the label must keep
   // naming policy rather than claiming the system configuration.
   EXPECT_TRUE(handler->ResetForTesting().empty());
-  EXPECT_FALSE(HasUserProxyValue(browser()->profile()));
+  EXPECT_FALSE(HasUserProxyValue(browser()->GetProfile()));
   EXPECT_EQ("policy", Str(handler->GetStateForTesting(), "baseOwner"));
   EXPECT_EQ(kProxyMarker, NavigateAndReadBody(OriginUrl()));
 }
@@ -909,12 +913,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyPolicyTest,
 IN_PROC_BROWSER_TEST_F(RoamuxProxyRoutingTest,
                        ExtensionOutranksOurValueAndIsNamed) {
   constexpr char kExtensionId[] = "abcdefghijklmnopabcdefghijklmnop";
-  auto handler = MakeHandler(browser()->profile());
+  auto handler = MakeHandler(browser()->GetProfile());
   ASSERT_TRUE(handler->SetForTesting(ProxyFields(user_proxy_)).empty());
   ASSERT_EQ(kUserProxyMarker, NavigateAndReadBody(OriginUrl()));
 
   ExtensionPrefValueMap* map =
-      ExtensionPrefValueMapFactory::GetForBrowserContext(browser()->profile());
+      ExtensionPrefValueMapFactory::GetForBrowserContext(browser()->GetProfile());
   ASSERT_TRUE(map);
   map->RegisterExtension(kExtensionId, base::Time::Now(), /*is_enabled=*/true,
                          /*is_incognito_enabled=*/false);
@@ -946,7 +950,7 @@ class RoamuxProxyAuthTest : public RoamuxProxyHandlerTest {
     auth_proxy_.RegisterRequestHandler(
         base::BindRepeating(&ServeProxyMarkerWithPath));
     ASSERT_TRUE(auth_proxy_.Start());
-    ASSERT_TRUE(MakeHandler(browser()->profile())
+    ASSERT_TRUE(MakeHandler(browser()->GetProfile())
                     ->SetForTesting(ManualFields(
                         "127.0.0.1", base::NumberToString(auth_proxy_.port())))
                     .empty());
@@ -990,7 +994,7 @@ class RoamuxProxyAuthTest : public RoamuxProxyHandlerTest {
   void ClearNetworkAuthCache() {
     base::RunLoop run_loop;
     browser()
-        ->profile()
+        ->GetProfile()
         ->GetDefaultStoragePartition()
         ->GetNetworkContext()
         ->ClearHttpAuthCache(base::Time(), base::Time::Max(),
@@ -1073,12 +1077,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyAuthTest,
   const auto credential_stored = [&]() {
     password_manager::PasswordStoreResultsObserver results;
     ProfilePasswordStoreFactory::GetForProfile(
-        browser()->profile(), ServiceAccessType::EXPLICIT_ACCESS)
+        browser()->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS)
         ->GetAllLogins(results.GetWeakPtr());
-    for (const password_manager::PasswordForm& form :
+    for (const password_manager::StoredCredential& form :
          results.WaitForResults()) {
       if (form.signon_realm == expected_realm &&
-          form.username_value == u"user" && form.password_value == u"pass") {
+          form.username_value == u"user" &&
+          form.password_value.value() == u"pass") {
         return true;
       }
     }
@@ -1295,7 +1300,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
   base::DictValue fields = ManualFields("saved.example", "3128");
   fields.Set("scheme", "socks5");
   fields.Set("bypassList", "*.internal.example");
-  ASSERT_TRUE(MakeHandler(browser()->profile())->SetForTesting(fields).empty());
+  ASSERT_TRUE(MakeHandler(browser()->GetProfile())->SetForTesting(fields).empty());
 
   content::WebContents* web_contents = NavigateToSystemSettings();
   const std::string body = R"(
@@ -1335,7 +1340,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
   // to clobber the typed ones with.
   base::DictValue saved = ManualFields("old.example", "1111");
   saved.Set("bypassList", "*.old.example");
-  ASSERT_TRUE(MakeHandler(browser()->profile())->SetForTesting(saved).empty());
+  ASSERT_TRUE(MakeHandler(browser()->GetProfile())->SetForTesting(saved).empty());
 
   content::WebContents* web_contents = NavigateToSystemSettings();
   const std::string body = R"(
@@ -1374,7 +1379,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
                        ChoosingSystemInTheSelectorClearsOurValue) {
-  ASSERT_TRUE(MakeHandler(browser()->profile())
+  ASSERT_TRUE(MakeHandler(browser()->GetProfile())
                   ->SetForTesting(ManualFields("ui.example", "8080"))
                   .empty());
   content::WebContents* web_contents = NavigateToSystemSettings();
@@ -1486,7 +1491,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
                        ResetButtonIsReachableAndClears) {
-  ASSERT_TRUE(MakeHandler(browser()->profile())
+  ASSERT_TRUE(MakeHandler(browser()->GetProfile())
                   ->SetForTesting(ManualFields("ui.example", "8080"))
                   .empty());
   content::WebContents* web_contents = NavigateToSystemSettings();
@@ -1548,7 +1553,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionPolicyDomTest,
                base::Value("policy.example:3128"), nullptr);
   // Our own value first, so Reset has something to remove and precedence is
   // exercised rather than assumed.
-  ASSERT_TRUE(MakeHandler(browser()->profile())
+  ASSERT_TRUE(MakeHandler(browser()->GetProfile())
                   ->SetForTesting(ManualFields("ours.example", "8080"))
                   .empty());
   policy_provider_.UpdateChromePolicy(policies);
@@ -1594,11 +1599,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
   constexpr char kExtensionId[] = "abcdefghijklmnopabcdefghijklmnop";
   // Our own value first — once the extension's is in place the pref is no
   // longer user-modifiable, so this is also the only order a user could reach.
-  ASSERT_TRUE(MakeHandler(browser()->profile())
+  ASSERT_TRUE(MakeHandler(browser()->GetProfile())
                   ->SetForTesting(ManualFields("ours.example", "8080"))
                   .empty());
   ExtensionPrefValueMap* map =
-      ExtensionPrefValueMapFactory::GetForBrowserContext(browser()->profile());
+      ExtensionPrefValueMapFactory::GetForBrowserContext(browser()->GetProfile());
   ASSERT_TRUE(map);
   map->RegisterExtension(kExtensionId, base::Time::Now(), /*is_enabled=*/true,
                          /*is_incognito_enabled=*/false);

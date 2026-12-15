@@ -19,10 +19,10 @@ namespace roamux::tab_visit {
 // per-profile coordinator (the coordinator lives in //chrome/browser/ui/tabs
 // and cannot reach TabRestoreService / LiveTabContext without a GN cycle, so
 // the reopen shim below is injected from this ui-layer target).
-bool CanTabVisitBack(Browser* browser);
-bool CanTabVisitForward(Browser* browser);
-void TabVisitBack(Browser* browser);
-void TabVisitForward(Browser* browser);
+bool CanTabVisitBack(BrowserWindowInterface* browser);
+bool CanTabVisitForward(BrowserWindowInterface* browser);
+void TabVisitBack(BrowserWindowInterface* browser);
+void TabVisitForward(BrowserWindowInterface* browser);
 
 // roam-27 (I-4.7): the reopen shim injected into the coordinator's `ReopenFn`.
 // Reopens the closed tab with durable `uid` into `target`'s window: the EXACT

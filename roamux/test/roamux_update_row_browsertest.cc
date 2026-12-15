@@ -84,7 +84,7 @@ class RoamuxUpdateRowBrowserTest : public roamux::test::RoamuxBrowserTest {
     roamux::test::RoamuxBrowserTest::SetUpOnMainThread();
     ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
                                              GURL("chrome://settings/help")));
-    service_ = RoamuxUpdateServiceFactory::GetForProfile(browser()->profile());
+    service_ = RoamuxUpdateServiceFactory::GetForProfile(browser()->GetProfile());
     ASSERT_NE(nullptr, service_);
     web_contents_ = browser()->tab_strip_model()->GetActiveWebContents();
     // The page's connectedCallback fires refreshUpdateStatus (auto-check);
@@ -178,11 +178,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxUpdateRowBrowserTest,
       Reached("inAbout('#roamuxUpdateDetail') &&"
               " inAbout('#roamuxUpdateDetail').textContent"
               ".includes('SUAppcastError')"));
-  // cr:error is the FAILED icon (the enum-collapse gotcha).
+  // cr:error-filled is the M159 FAILED icon (the enum-collapse gotcha).
   EXPECT_TRUE(
       Reached("inAbout('.icon-container cr-icon') &&"
               " inAbout('.icon-container cr-icon').getAttribute('icon') === "
-              "'cr:error'"));
+              "'cr:error-filled'"));
   // The branded page renders NO support.google.com link, and the
   // obsolete-system link's target is repointed at the repo docs even while
   // hidden (step-8 — the criterion is about rendering; the update-error
@@ -289,7 +289,7 @@ class RoamuxUpdateRowOwnerBrowserTestBase : public RoamuxUpdateRowBrowserTest {
   void SetUpOnMainThread() override {
     owner_ = CreateSparkleOwnerForTesting(start_);
     RoamuxUpdateServiceFactory::GetInstance()->SetTestingFactory(
-        browser()->profile(),
+        browser()->GetProfile(),
         base::BindRepeating(
             [](SparkleOwner* owner, content::BrowserContext*)
                 -> std::unique_ptr<KeyedService> {
@@ -349,7 +349,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxUpdateRowDeadOwnerBrowserTest,
                       ".includes('The feed URL is invalid')"));
   EXPECT_TRUE(Reached("inAbout('.icon-container cr-icon') &&"
                       " inAbout('.icon-container cr-icon').getAttribute('icon')"
-                      " === 'cr:error'"));
+                      " === 'cr:error-filled'"));
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxUpdateRowBrowserTest, HelpRowOpensRoamuxDocs) {

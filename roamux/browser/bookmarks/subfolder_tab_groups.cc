@@ -9,8 +9,8 @@
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/bookmarks/bookmark_utils_desktop.h"
-#include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/simple_message_box.h"
@@ -26,6 +26,7 @@
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "roamux/common/roamux_features.h"
+#include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/page_transition_types.h"
 
@@ -74,13 +75,14 @@ namespace {
 // open-in-group flow (and its conversion dialog) is never involved.
 void DoOpenSubfolderGroups(Profile* profile,
                            std::vector<SubfolderGroupPlan> plans) {
-  Browser* opened = Browser::Create(Browser::CreateParams(profile, true));
-  TabStripModel* tabs = opened->tab_strip_model();
+  BrowserWindowInterface* opened =
+      CreateBrowserWindow(BrowserWindowCreateParams(profile, true));
+  TabStripModel* tabs = opened->GetTabStripModel();
   for (const SubfolderGroupPlan& plan : plans) {
     const int start = tabs->count();
     for (const GURL& url : plan.urls) {
       NavigateParams params(opened, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-      params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+      params.disposition = WindowOpenDisposition::kNewBackgroundTab;
       Navigate(&params);
     }
     std::vector<int> indices;
@@ -101,11 +103,11 @@ void DoOpenSubfolderGroups(Profile* profile,
   }
 
   if (tabs->count() == 0) {
-    opened->window()->Close();
+    opened->GetWindow()->Close();
     return;
   }
   tabs->ActivateTabAt(0);
-  opened->window()->Show();
+  opened->GetWindow()->Show();
 }
 
 void OnBulkOpenPromptAnswered(Profile* profile,
@@ -118,7 +120,7 @@ void OnBulkOpenPromptAnswered(Profile* profile,
 
 }  // namespace
 
-void OpenSubfolderGroupsInNewWindow(Browser* source,
+void OpenSubfolderGroupsInNewWindow(BrowserWindowInterface* source,
                                     std::vector<SubfolderGroupPlan> plans) {
   if (!source || plans.empty()) {
     return;
@@ -137,18 +139,18 @@ void OpenSubfolderGroupsInNewWindow(Browser* source,
         IDS_BOOKMARK_BAR_SHOULD_OPEN_ALL, base::NumberToString16(total));
     if (g_bulk_prompt_for_testing) {
       if (g_bulk_prompt_for_testing(total, message)) {
-        DoOpenSubfolderGroups(source->profile(), std::move(plans));
+        DoOpenSubfolderGroups(source->GetProfile(), std::move(plans));
       }
       return;
     }
     chrome::ShowQuestionMessageBoxAsync(
-        source->window()->GetNativeWindow(),
+        source->GetWindow()->GetNativeWindow(),
         l10n_util::GetStringUTF16(IDS_PRODUCT_NAME), message,
-        base::BindOnce(&OnBulkOpenPromptAnswered, source->profile(),
+        base::BindOnce(&OnBulkOpenPromptAnswered, source->GetProfile(),
                        std::move(plans)));
     return;
   }
-  DoOpenSubfolderGroups(source->profile(), std::move(plans));
+  DoOpenSubfolderGroups(source->GetProfile(), std::move(plans));
 }
 
 BulkOpenPromptCallback SetBulkOpenPromptCallbackForTesting(
@@ -179,7 +181,7 @@ int GetQualifyingSubfolderCountForMenus(Profile* profile,
                                         const bookmarks::BookmarkNode* folder) {
   if (!base::FeatureList::IsEnabled(features::kBookmarkSubfolderGroups) ||
       !profile || profile->IsOffTheRecord() ||
-      IncognitoModePrefs::GetAvailability(profile->GetPrefs()) ==
+      IncognitoModePrefs::GetAvailability(profile) ==
           policy::IncognitoModeAvailability::kForced ||
       !folder || !folder->is_folder() || folder->is_permanent_node()) {
     return 0;
@@ -187,10 +189,10 @@ int GetQualifyingSubfolderCountForMenus(Profile* profile,
   return static_cast<int>(BuildSubfolderGroupPlans(*folder).size());
 }
 
-bool ValidateAndOpenSubfolderGroups(Browser* source,
+bool ValidateAndOpenSubfolderGroups(BrowserWindowInterface* source,
                                     const bookmarks::BookmarkNode* folder) {
   if (!source ||
-      GetQualifyingSubfolderCountForMenus(source->profile(), folder) == 0) {
+      GetQualifyingSubfolderCountForMenus(source->GetProfile(), folder) == 0) {
     return false;
   }
   OpenSubfolderGroupsInNewWindow(source, BuildSubfolderGroupPlans(*folder));

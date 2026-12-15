@@ -18,6 +18,7 @@
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/common/chrome_features.h"
+#include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "roamux/test/support/roamux_browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -29,14 +30,14 @@ using RoamuxTestEnvBrowserTest = RoamuxBrowserTest;
 
 IN_PROC_BROWSER_TEST_F(RoamuxTestEnvBrowserTest,
                        WebUIToolbarExperimentIsOffInOverlayTests) {
-  // The wait gate itself (the nine-feature OR) must be unreachable.
+  // The wait gate itself (kInitialWebUI && the 13-feature OR) must be
+  // unreachable.
   EXPECT_FALSE(features::IsWebUIToolbarEnabled());
-  // The member the field-trial testing config actually enables at this pin
-  // (WebUIReloadButtonStudy) — the live threat, by exported constant.
+  // The master switches gating every IsWebUI*Enabled() helper at pin M159.
+  EXPECT_FALSE(base::FeatureList::IsEnabled(features::kInitialWebUI));
+  EXPECT_FALSE(base::FeatureList::IsEnabled(features::kWebUIToolbar));
+  // Sub-feature historically enabled by the field-trial testing config.
   EXPECT_FALSE(base::FeatureList::IsEnabled(features::kWebUIReloadButton));
-  // The independent wait trigger honored by webui_test_utils.cc.
-  EXPECT_FALSE(base::FeatureList::IsEnabled(
-      features::kWebUIToolbarProcessOverheadExperiment));
 }
 
 // roam-223 env-guard (TDD: born RED — see the RED commit): the overlay suite
@@ -65,7 +66,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTestEnvBrowserTest,
                        FeedbackUploaderIsNotInstantiatedInOverlayTests) {
   EXPECT_EQ(nullptr,
             feedback::FeedbackUploaderFactoryChrome::GetForBrowserContext(
-                browser()->profile()));
+                browser()->GetProfile()));
 }
 
 // roam-240 env-guard (TDD: born RED pre-switch): overlay browsertests must run
@@ -81,9 +82,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxTestEnvBrowserTest,
 // changes at an uprev, this fails loudly.
 IN_PROC_BROWSER_TEST_F(RoamuxTestEnvBrowserTest,
                        FieldTrialTestingConfigIsOffInOverlayTests) {
-  // Default-off upstream feature that the testing config's VerticalTabs study
-  // enables at this pin — the exact masking that hid roam-234/roam-239.
-  EXPECT_FALSE(base::FeatureList::IsEnabled(::tabs::kVerticalTabs));
+  // Default-off upstream feature that the testing config enables on macOS at
+  // pin M159 (verified in docs/uprev-records/159.0.8154.59/effective-diff.json;
+  // replaces M149's ::tabs::kVerticalTabs after upstream graduated it).
+  EXPECT_FALSE(
+      base::FeatureList::IsEnabled(::tabs::kTabSearchPerformanceImprovements));
 }
 
 }  // namespace

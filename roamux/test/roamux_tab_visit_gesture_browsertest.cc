@@ -78,7 +78,7 @@ class RoamuxTabVisitGestureTest : public roamux::test::RoamuxBrowserTest {
   TabStripModel* tabs() { return browser()->tab_strip_model(); }
   TabVisitTraversalCoordinator* coordinator() {
     return TabVisitTraversalCoordinatorFactory::GetForProfile(
-        browser()->profile());
+        browser()->GetProfile());
   }
 
   // Switch to an existing tab (kSelectionOnly) so the bridge records a normal
@@ -98,7 +98,7 @@ class RoamuxTabVisitGestureTest : public roamux::test::RoamuxBrowserTest {
     SettleOnTab(0);
     SettleOnTab(1);
     SettleOnTab(2);
-    return ReadVisitUrls(browser()->profile()).size();
+    return ReadVisitUrls(browser()->GetProfile()).size();
   }
 
   base::test::ScopedFeatureList features_;
@@ -113,7 +113,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest, OneAppendPerGesture) {
   coordinator()->StepForward();  // preview -> B (suppressed)
   coordinator()->Settle();       // commit B exactly once
 
-  const std::vector<std::string> urls = ReadVisitUrls(browser()->profile());
+  const std::vector<std::string> urls = ReadVisitUrls(browser()->GetProfile());
   EXPECT_EQ(urls.size(), seeded + 1);
   EXPECT_EQ(urls.back(), UrlB().spec());
   EXPECT_FALSE(coordinator()->IsTraversalActive());
@@ -134,7 +134,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest,
   loop.Run();
 
   EXPECT_FALSE(coordinator()->IsTraversalActive());
-  const std::vector<std::string> urls = ReadVisitUrls(browser()->profile());
+  const std::vector<std::string> urls = ReadVisitUrls(browser()->GetProfile());
   EXPECT_EQ(urls.size(), seeded + 1);
   EXPECT_EQ(urls.back(), UrlA().spec());  // Settled on the last previewed tab.
 }
@@ -156,7 +156,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest, TailCoalescing) {
   const size_t seeded = SeedThreeTabs();  // tail C active.
   // Re-settle on C (the tail) via a normal activation -> coalesced, no append.
   SettleOnTab(2);
-  EXPECT_EQ(ReadVisitUrls(browser()->profile()).size(), seeded);
+  EXPECT_EQ(ReadVisitUrls(browser()->GetProfile()).size(), seeded);
 }
 
 // CancelGesture clears suppression so the next normal activation appends again.
@@ -170,7 +170,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest,
 
   // A normal settle now appends (suppression is not stuck).
   SettleOnTab(0);
-  const std::vector<std::string> urls = ReadVisitUrls(browser()->profile());
+  const std::vector<std::string> urls = ReadVisitUrls(browser()->GetProfile());
   EXPECT_EQ(urls.size(), seeded + 1);
   EXPECT_EQ(urls.back(), UrlA().spec());
 }
@@ -183,12 +183,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest,
   SeedThreeTabs();
   coordinator()->StepBack();  // -> B
   coordinator()->Settle();    // commit B
-  const size_t after_settle = ReadVisitUrls(browser()->profile()).size();
+  const size_t after_settle = ReadVisitUrls(browser()->GetProfile()).size();
 
   // Simulate a stale-enabled Forward press after the gesture ended.
   coordinator()->StepForward();
   EXPECT_FALSE(coordinator()->IsTraversalActive());
-  EXPECT_EQ(ReadVisitUrls(browser()->profile()).size(), after_settle);
+  EXPECT_EQ(ReadVisitUrls(browser()->GetProfile()).size(), after_settle);
 }
 
 // If the landed tab is closed before settle, nothing is committed (F2).
@@ -199,11 +199,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest, SettleOnDeadLandedTab) {
 
   // Close the landed tab (still mid-gesture, so the bridge is suppressed).
   tabs()->CloseWebContentsAt(1, TabCloseTypes::CLOSE_USER_GESTURE);
-  const size_t before = ReadVisitUrls(browser()->profile()).size();
+  const size_t before = ReadVisitUrls(browser()->GetProfile()).size();
 
   coordinator()->Settle();  // landed uid no longer resolvable -> no commit.
   EXPECT_FALSE(coordinator()->IsTraversalActive());
-  EXPECT_EQ(ReadVisitUrls(browser()->profile()).size(), before);
+  EXPECT_EQ(ReadVisitUrls(browser()->GetProfile()).size(), before);
 }
 
 // Closing a window mid-gesture must not strand suppression: the per-profile
@@ -211,7 +211,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest, SettleOnDeadLandedTab) {
 IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest,
                        WindowCloseDuringGestureDoesNotStrandSuppression) {
   SeedThreeTabs();
-  Browser* second = CreateBrowser(browser()->profile());
+  BrowserWindowInterface* second = CreateBrowser(browser()->GetProfile());
   coordinator()->StepBack();  // gesture active (bridge now suppressed).
   ASSERT_TRUE(coordinator()->IsTraversalActive());
 
@@ -225,9 +225,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest,
   EXPECT_FALSE(coordinator()->IsTraversalActive());
 
   // Suppression is not stuck: a normal activation appends again.
-  const size_t before = ReadVisitUrls(browser()->profile()).size();
+  const size_t before = ReadVisitUrls(browser()->GetProfile()).size();
   SettleOnTab(0);
-  EXPECT_EQ(ReadVisitUrls(browser()->profile()).size(), before + 1);
+  EXPECT_EQ(ReadVisitUrls(browser()->GetProfile()).size(), before + 1);
 }
 
 // Flag-off: the commands are disabled and traversal is inert.
