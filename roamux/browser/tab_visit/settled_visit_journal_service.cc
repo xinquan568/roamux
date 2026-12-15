@@ -14,6 +14,18 @@
 
 namespace roamux::tab_visit {
 
+namespace {
+
+// Uniform traits for every disk-backed journal path:
+// `CreateSequencedTaskRunnerForResource` requires identical TaskTraits across
+// all calls for the same path.
+base::TaskTraits DiskStoreTaskTraits() {
+  return {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+          base::TaskShutdownBehavior::BLOCK_SHUTDOWN};
+}
+
+}  // namespace
+
 SettledVisitJournalService::SettledVisitJournalService(bool in_memory,
                                                        base::FilePath db_path) {
   // Inert when the epic's flag is off: no store is opened, so no journal DB (on
@@ -21,11 +33,17 @@ SettledVisitJournalService::SettledVisitJournalService(bool in_memory,
   if (!base::FeatureList::IsEnabled(features::kTabVisitNav)) {
     return;
   }
-  store_ = base::SequenceBound<VisitsStore>(
-      base::ThreadPool::CreateSequencedTaskRunner(
-          {base::MayBlock(), base::TaskPriority::USER_VISIBLE}));
-  // Open on the store sequence; the bool result is not needed on the UI thread
-  // (a failed open leaves the store closed, so reads return empty).
+  if (in_memory) {
+    store_task_runner_ = base::ThreadPool::CreateSequencedTaskRunner(
+        {base::MayBlock(), base::TaskPriority::USER_VISIBLE});
+  } else {
+    store_task_runner_ = base::ThreadPool::CreateSequencedTaskRunnerForResource(
+        DiskStoreTaskTraits(), db_path);
+  }
+  store_ = base::SequenceBound<VisitsStore>(store_task_runner_);
+  // Open on the store sequence; callers/tests can inspect the outcome via
+  // GetLastOpenOutcome() (a failed open leaves the store closed, so reads
+  // return empty and writes are no-ops).
   if (in_memory) {
     store_.AsyncCall(&VisitsStore::OpenInMemory).Then(base::BindOnce([](bool) {
     }));
@@ -136,6 +154,16 @@ void SettledVisitJournalService::GetTabState(
             std::move(cb).Run(std::move(persisted), std::move(live));
           },
           std::move(live), std::move(callback)));
+}
+
+void SettledVisitJournalService::GetLastOpenOutcome(
+    base::OnceCallback<void(std::optional<VisitsStore::OpenOutcome>)>
+        callback) {
+  if (store_.is_null()) {
+    std::move(callback).Run(std::nullopt);
+    return;
+  }
+  store_.AsyncCall(&VisitsStore::last_open_outcome).Then(std::move(callback));
 }
 
 void SettledVisitJournalService::Shutdown() {

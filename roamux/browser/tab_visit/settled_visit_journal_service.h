@@ -10,6 +10,8 @@
 #include "base/containers/flat_set.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/threading/sequence_bound.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "roamux/browser/tab_visit/visits_store.h"
@@ -28,6 +30,30 @@ namespace roamux::tab_visit {
 // touches disk. When `roamux::features::kTabVisitNav` is disabled the service
 // is inert — it opens NO store, so a disabled build leaves zero on-disk
 // footprint.
+//
+// Durability & sequencing contract (roam-329):
+// - Regular on-disk profiles bind `VisitsStore` to a resource-keyed
+//   `SequencedTaskRunner`
+//   (`base::ThreadPool::CreateSequencedTaskRunnerForResource` keyed by
+//   `db_path`) with `base::TaskShutdownBehavior::BLOCK_SHUTDOWN`.
+// - During orderly desktop shutdown, `KeyedService::Shutdown()` runs before
+//   `base::ThreadPoolInstance::Shutdown()`. Every immediate write posted before
+//   `Shutdown()` (`RecordVisit`, `SetTabState`, `ClearBrowsingData`) and the
+//   `~VisitsStore()` close posted by `store_.Reset()` are therefore guaranteed
+//   to execute to completion before thread-pool shutdown returns (without
+//   blocking the UI thread during `Shutdown()`).
+// - Invariant: callers MUST NOT post delayed tasks to `store_task_runner_`,
+//   because `BLOCK_SHUTDOWN` treats delayed tasks as `SKIP_ON_SHUTDOWN`.
+// - Scope of guarantee: `VisitsStore` commits per operation (`Append` uses an
+//   explicit transaction, `UpsertTabState` autocommits, `~VisitsStore` commits
+//   nothing). `BLOCK_SHUTDOWN` guarantees task execution during orderly
+//   shutdown, not OS-crash/power-loss durability, individual SQLite I/O
+//   success, or UI-thread reply delivery after the main message loop exits.
+// - Same-path in-process profile unload/reload shares the resource-keyed runner
+//   for `db_path`, serializing a replacement service's `Open()` strictly behind
+//   its predecessor's `~VisitsStore()`.
+// - OTR (`in_memory=true`) uses an independent `SKIP_ON_SHUTDOWN` runner: OTR
+//   data is ephemeral by design and never touches disk.
 class SettledVisitJournalService : public KeyedService {
  public:
   // `in_memory` true (OTR) opens an in-memory DB and ignores `db_path`; false
@@ -85,11 +111,24 @@ class SettledVisitJournalService : public KeyedService {
                               std::optional<std::string> live_session_id)>
           callback);
 
+  // Reads the observable outcome of the store's open attempt (ordered behind
+  // the constructor's queued Open call). Returns std::nullopt when the feature
+  // is disabled or after Shutdown().
+  void GetLastOpenOutcome(
+      base::OnceCallback<void(std::optional<VisitsStore::OpenOutcome>)>
+          callback);
+
+  scoped_refptr<base::SequencedTaskRunner> store_task_runner_for_testing()
+      const {
+    return store_task_runner_;
+  }
+
   // KeyedService:
   void Shutdown() override;
 
  private:
-  // Null (unbound) when the feature is disabled — the inert state.
+  // Null when the feature is disabled — the inert state.
+  scoped_refptr<base::SequencedTaskRunner> store_task_runner_;
   base::SequenceBound<VisitsStore> store_;
 
   // Volatile, in-memory-only state (UI thread) — never persisted.

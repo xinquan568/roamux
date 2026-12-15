@@ -4,8 +4,11 @@
 #include <limits>
 #include <utility>
 
-#include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/logging.h"
 #include "sql/meta_table.h"
+#include "sql/sqlite_result_code_values.h"
 #include "sql/statement.h"
 #include "sql/transaction.h"
 
@@ -25,6 +28,17 @@ constexpr char kDatabaseTag[] = "RoamuxSettledVisitJournal";
 constexpr int kCurrentVersion = 3;
 constexpr int kCompatibleVersion = 1;
 
+// Returns true ONLY for positive SQLite corruption codes (handling extended
+// result codes via primary-code masking). Non-corruption and ambiguous codes
+// (SQLITE_BUSY, SQLITE_LOCKED, SQLITE_PERM, SQLITE_CANTOPEN, SQLITE_READONLY,
+// SQLITE_IOERR, SQLITE_FULL, generic SQLITE_ERROR, etc.) return false so valid
+// user data is never deleted on contention, permission, or transient failures.
+bool IsPositiveCorruptionError(int sqlite_error_code) {
+  const int primary = sqlite_error_code & 0xff;
+  return primary == static_cast<int>(sql::SqliteResultCode::kCorrupt) ||
+         primary == static_cast<int>(sql::SqliteResultCode::kNotADatabase);
+}
+
 int64_t ToStorage(base::Time t) {
   return t.ToDeltaSinceWindowsEpoch().InMicroseconds();
 }
@@ -39,23 +53,100 @@ VisitsStore::VisitsStore() : db_(sql::Database::Tag(kDatabaseTag)) {}
 
 VisitsStore::~VisitsStore() = default;
 
+bool VisitsStore::TryOpenAndInit(const base::FilePath& db_path,
+                                 bool* saw_corruption_error,
+                                 InitSchemaStatus* init_status) {
+  *saw_corruption_error = false;
+  *init_status = InitSchemaStatus::kError;
+
+  // Capture SQLite error codes synchronously during this attempt: on native
+  // sqlite3_open_v2() failure, sql::Database closes the handle before returning
+  // false and GetErrorCode() collapses to generic SQLITE_ERROR. The callback
+  // only records diagnostics and never mutates `db_` (sql/database.h:530-549).
+  db_.set_error_callback(base::BindRepeating(
+      [](bool* saw_corruption, int extended_error, sql::Statement*) {
+        if (IsPositiveCorruptionError(extended_error)) {
+          *saw_corruption = true;
+        }
+      },
+      base::Unretained(saw_corruption_error)));
+  base::ScopedClosureRunner reset_error_cb(base::BindOnce(
+      &sql::Database::reset_error_callback, base::Unretained(&db_)));
+
+  if (!db_.Open(db_path)) {
+    db_.Close();
+    return false;
+  }
+  *init_status = InitSchema();
+  if (*init_status != InitSchemaStatus::kOk) {
+    db_.Close();
+    return false;
+  }
+  return true;
+}
+
 bool VisitsStore::Open(const base::FilePath& db_path) {
-  if (db_.Open(db_path) && InitSchema()) {
+  db_.Close();
+  last_open_outcome_.reset();
+
+  bool saw_corruption_error = false;
+  InitSchemaStatus init_status = InitSchemaStatus::kError;
+  if (TryOpenAndInit(db_path, &saw_corruption_error, &init_status)) {
+    last_open_outcome_ = OpenOutcome::kOpened;
     return true;
   }
-  // The on-disk journal is corrupt/unusable/incompatible. It is a best-effort,
-  // rebuildable record — delete it and recreate a fresh one rather than failing
-  // the browser.
-  db_.Close();
-  base::DeleteFile(db_path);
-  return db_.Open(db_path) && InitSchema();
+
+  const bool should_raze = saw_corruption_error ||
+                           init_status == InitSchemaStatus::kIncompatibleSchema;
+  if (!should_raze) {
+    LOG(WARNING) << "Roamux settled-visit journal failed to open cleanly; "
+                    "preserving existing file at "
+                 << db_path;
+    last_open_outcome_ = OpenOutcome::kFailedPreservedFile;
+    return false;
+  }
+
+  // Confirmed corruption or verified incompatible future schema. `db_` is
+  // already closed (TryOpenAndInit closed it), satisfying Database::Delete()'s
+  // no-open-connection precondition.
+  if (!sql::Database::Delete(db_path)) {
+    LOG(WARNING) << "Roamux settled-visit journal could not delete corrupt or "
+                    "incompatible database at "
+                 << db_path;
+    last_open_outcome_ = OpenOutcome::kDeleteFailed;
+    return false;
+  }
+
+  bool retry_corruption = false;
+  InitSchemaStatus retry_status = InitSchemaStatus::kError;
+  if (TryOpenAndInit(db_path, &retry_corruption, &retry_status)) {
+    LOG(WARNING) << "Roamux settled-visit journal razed and reopened corrupt "
+                    "or incompatible database at "
+                 << db_path;
+    last_open_outcome_ = OpenOutcome::kRazedAndReopened;
+    return true;
+  }
+
+  LOG(WARNING) << "Roamux settled-visit journal razed corrupt or incompatible "
+                  "database but reopen failed at "
+               << db_path;
+  last_open_outcome_ = OpenOutcome::kRazedAndFailed;
+  return false;
 }
 
 bool VisitsStore::OpenInMemory() {
-  return db_.OpenInMemory() && InitSchema();
+  db_.Close();
+  last_open_outcome_.reset();
+  if (db_.OpenInMemory() && InitSchema() == InitSchemaStatus::kOk) {
+    last_open_outcome_ = OpenOutcome::kOpened;
+    return true;
+  }
+  db_.Close();
+  last_open_outcome_ = OpenOutcome::kFailedPreservedFile;
+  return false;
 }
 
-bool VisitsStore::InitSchema() {
+VisitsStore::InitSchemaStatus VisitsStore::InitSchema() {
   static constexpr char kCreateVisits[] =
       "CREATE TABLE IF NOT EXISTS visits("
       "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -74,12 +165,25 @@ bool VisitsStore::InitSchema() {
       "last_known_url TEXT NOT NULL)";
 
   sql::MetaTable meta;
-  // A future/incompatible schema is treated as unusable so the caller resets
-  // it.
-  if (!meta.Init(&db_, kCurrentVersion, kCompatibleVersion) ||
-      meta.GetCompatibleVersionNumber() > kCurrentVersion ||
-      !db_.Execute(kCreateVisits) || !db_.Execute(kCreateTabState)) {
-    return false;
+  if (!meta.Init(&db_, kCurrentVersion, kCompatibleVersion)) {
+    return InitSchemaStatus::kError;
+  }
+
+  // Validate BOTH version numbers before evaluating compatibility: MetaTable
+  // getters return 0 on missing keys or read errors, so missing/invalid
+  // metadata must fail non-destructively rather than authorizing a raze or
+  // triggering forward migrations.
+  const int version = meta.GetVersionNumber();
+  const int compatible_version = meta.GetCompatibleVersionNumber();
+  if (version <= 0 || compatible_version <= 0) {
+    return InitSchemaStatus::kError;
+  }
+  if (compatible_version > kCurrentVersion) {
+    return InitSchemaStatus::kIncompatibleSchema;
+  }
+
+  if (!db_.Execute(kCreateVisits) || !db_.Execute(kCreateTabState)) {
+    return InitSchemaStatus::kError;
   }
   // Forward migration to v3. The `tab_state` table was created idempotently
   // above (the v1->v2 step). The v2->v3 step adds the `tab_uid` column to an
@@ -88,21 +192,21 @@ bool VisitsStore::InitSchema() {
   // bump in a single transaction. A crash after the ALTER but before the bump
   // leaves a partial DB (column present, version 2); the guard then skips the
   // ALTER and just bumps — no duplicate-column error, no raze, rows preserved.
-  if (meta.GetVersionNumber() < kCurrentVersion) {
+  if (version < kCurrentVersion) {
     sql::Transaction txn(&db_);
     if (!txn.Begin()) {
-      return false;
+      return InitSchemaStatus::kError;
     }
     if (!db_.DoesColumnExist("visits", "tab_uid") &&
         !db_.Execute(
             "ALTER TABLE visits ADD COLUMN tab_uid TEXT NOT NULL DEFAULT ''")) {
-      return false;
+      return InitSchemaStatus::kError;
     }
     if (!meta.SetVersionNumber(kCurrentVersion) || !txn.Commit()) {
-      return false;
+      return InitSchemaStatus::kError;
     }
   }
-  return true;
+  return InitSchemaStatus::kOk;
 }
 
 void VisitsStore::UpsertTabState(const TabStateRow& row) {

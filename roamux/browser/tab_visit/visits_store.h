@@ -41,8 +41,23 @@ struct TabStateRow {
 // Contract: rows are only ever appended (never mutated), and the table is
 // FIFO-capped at kMaxVisits — appending the (kMaxVisits+1)th row evicts the
 // oldest. The store is opened either on disk (regular profile) or in memory
-// (OTR/incognito — never touches disk). A corrupt/incompatible database is
-// razed and reset rather than failing the browser.
+// (OTR/incognito — never touches disk).
+//
+// Recovery & observability contract (roam-329):
+// - Destructive recovery (closing `db_`, deleting the DB and companion
+//   rollback/WAL files via `sql::Database::Delete()`, and reopening fresh) runs
+//   ONLY on positive evidence of database corruption (`SQLITE_CORRUPT` /
+//   `SQLITE_NOTADB`, extended-code-safe) or an explicitly verified incompatible
+//   future schema (`compatible_version > kCurrentVersion` after confirming both
+//   metadata version numbers are positive).
+// - Ambiguous errors (including generic `SQLITE_ERROR`), missing/unreadable
+//   metadata, lock contention (`SQLITE_BUSY`), permission/read-only errors,
+//   disk-full, and transient I/O errors are treated NON-DESTRUCTIVELY: the
+//   on-disk file is left untouched, `db_` is closed (`is_open() == false`), and
+//   `Open()` returns false.
+// - Every terminal failure leaves `is_open() == false`, and `last_open_outcome`
+//   distinguishes clean open, razed-and-reopened, razed-and-failed,
+//   delete-failed, and non-destructive failure.
 //
 // Blocking by construction (SQLite I/O): the owner runs it on a MayBlock
 // sequence (see SettledVisitJournalService's base::SequenceBound); it must
@@ -52,13 +67,23 @@ class VisitsStore {
   // The FIFO cap on the number of retained visits.
   static constexpr size_t kMaxVisits = 999;
 
+  // Observable outcome of the most recent Open() / OpenInMemory() call.
+  enum class OpenOutcome {
+    kOpened,
+    kRazedAndReopened,
+    kRazedAndFailed,
+    kDeleteFailed,
+    kFailedPreservedFile,
+  };
+
   VisitsStore();
   VisitsStore(const VisitsStore&) = delete;
   VisitsStore& operator=(const VisitsStore&) = delete;
   ~VisitsStore();
 
-  // Opens (or creates) the on-disk database at `db_path`. Returns true on
-  // success. A corrupt DB is razed and reopened empty.
+  // Opens (or creates) the on-disk database at `db_path`. Returns true iff the
+  // store is open on return (`kOpened` or `kRazedAndReopened`). Non-corruption
+  // failures preserve the on-disk file and leave `is_open() == false`.
   bool Open(const base::FilePath& db_path);
 
   // Opens a fresh in-memory database (OTR): nothing is ever written to disk.
@@ -97,13 +122,30 @@ class VisitsStore {
 
   bool is_open() const { return db_.is_open(); }
 
+  std::optional<OpenOutcome> last_open_outcome() const {
+    return last_open_outcome_;
+  }
+
  private:
+  enum class InitSchemaStatus {
+    kOk,
+    kIncompatibleSchema,
+    kError,
+  };
+
+  // Attempts to open `db_path` and run `InitSchema()` with an attempt-scoped
+  // error callback capturing positive corruption codes. Guarantees `db_` is
+  // closed on any failure and unregisters the error callback before returning.
+  bool TryOpenAndInit(const base::FilePath& db_path,
+                      bool* saw_corruption_error,
+                      InitSchemaStatus* init_status);
+
   // Initializes/migrates the schema (MetaTable, the `visits` table, and the
-  // `tab_state` sidecar), advancing an older journal to the current version. A
-  // corrupt/incompatible database is handled by the caller (Open recreates it).
-  bool InitSchema();
+  // `tab_state` sidecar), advancing an older journal to the current version.
+  InitSchemaStatus InitSchema();
 
   sql::Database db_;
+  std::optional<OpenOutcome> last_open_outcome_;
 };
 
 }  // namespace roamux::tab_visit

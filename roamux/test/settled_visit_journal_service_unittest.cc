@@ -7,6 +7,7 @@
 
 #include "roamux/browser/tab_visit/settled_visit_journal_service.h"
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,7 +17,13 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "base/task/execution_fence.h"
+#include "base/task/task_traits.h"
+#include "base/task/thread_pool.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.h"
 #include "chrome/browser/profiles/profile.h"
@@ -46,6 +53,13 @@ GetTabStateSync(SettledVisitJournalService* service,
       future;
   service->GetTabState(restore_key, future.GetCallback());
   return {future.Get<0>(), future.Get<1>()};
+}
+
+std::optional<VisitsStore::OpenOutcome> GetLastOpenOutcomeSync(
+    SettledVisitJournalService* service) {
+  base::test::TestFuture<std::optional<VisitsStore::OpenOutcome>> future;
+  service->GetLastOpenOutcome(future.GetCallback());
+  return future.Take();
 }
 
 // roam-189: kTabVisitNav ships default-on, and the E4 factories are eager
@@ -131,14 +145,10 @@ TEST_F(SettledVisitJournalServiceTest, RegularJournalPersistsAcrossReopen) {
     service.RecordVisit("u", GURL("https://persist.test/y"));
     ASSERT_EQ(1u, GetVisitsSync(&service).size());  // barrier: commit lands
     service.Shutdown();
-    // roam-315: Shutdown() only POSTS the store's destruction, so without a
-    // drain the SQLite connection may still be open when the replacement
-    // service below opens the same path. sql::Database locks exclusively by
-    // default, so that overlapping open can fail -- and VisitsStore::Open
-    // treats any failed open as corruption and DELETES the file
-    // (visits_store.cc:42-52), wiping the very row this test asserts. Draining
-    // the pool here closes it first. Must be the task-environment form:
-    // base::RunLoop() only pumps the main thread and would leave the race.
+    // Drain so the first service's shutdown finishes cleanly before reopen
+    // (roam-329 also serializes same-path services via
+    // CreateSequencedTaskRunnerForResource and makes VisitsStore::Open
+    // non-destructive on lock contention).
     task_environment_.RunUntilIdle();
   }
   // A fresh service on the SAME path reads the persisted row back.
@@ -160,9 +170,6 @@ TEST_F(SettledVisitJournalServiceTest,
     service.SetTabState({"k", /*closed=*/true, /*window_id=*/4, "https://x/"});
     GetTabStateSync(&service, "k");  // barrier: the upsert lands
     service.Shutdown();
-    // roam-315: let the store's posted close land before the reopen below --
-    // see RegularJournalPersistsAcrossReopen for why an overlapping Open() can
-    // delete the database instead of reading it.
     task_environment_.RunUntilIdle();
   }
   // A fresh service on the SAME path reads the persisted subset back, with no
@@ -190,9 +197,6 @@ TEST_F(SettledVisitJournalServiceTest, LiveSessionIdIsVolatileNeverPersisted) {
     ASSERT_TRUE(live.has_value());
     EXPECT_EQ("sid-123", *live);  // volatile id available in this session
     service.Shutdown();
-    // roam-315: let the store's posted close land before the reopen below --
-    // see RegularJournalPersistsAcrossReopen for why an overlapping Open() can
-    // delete the database instead of reading it.
     task_environment_.RunUntilIdle();
   }
   // A fresh service: the persisted subset is there, the volatile id is gone.
@@ -219,6 +223,8 @@ TEST_F(SettledVisitJournalServiceDisabledTest, FeatureDisabledCreatesNoDb) {
   SettledVisitJournalService* service =
       SettledVisitJournalFactory::GetForProfile(&profile_);
   ASSERT_TRUE(service);
+  EXPECT_EQ(service->store_task_runner_for_testing(), nullptr);
+  EXPECT_FALSE(GetLastOpenOutcomeSync(service).has_value());
   service->RecordVisit("u", GURL("https://disabled.test/z"));
   // Inert: no visits, no journal file.
   EXPECT_TRUE(GetVisitsSync(service).empty());
@@ -235,6 +241,192 @@ TEST_F(SettledVisitJournalServiceDisabledTest, FeatureDisabledNoTabState) {
   EXPECT_FALSE(persisted.has_value());
   EXPECT_FALSE(live.has_value());
   EXPECT_FALSE(base::PathExists(JournalPath(&profile_)));
+}
+
+// --- roam-329: shutdown durability, same-path sequencing, observability ---
+
+TEST_F(SettledVisitJournalServiceTest,
+       SamePathReplacementSerializesBehindPriorShutdown) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const base::FilePath path =
+      dir.GetPath().Append(FILE_PATH_LITERAL("RoamuxTabVisits"));
+  const base::FilePath other_path =
+      dir.GetPath().Append(FILE_PATH_LITERAL("OtherProfileTabVisits"));
+
+  SettledVisitJournalService service1(/*in_memory=*/false, path);
+  service1.RecordVisit("u-seq", GURL("https://seq.test/1"));
+  service1.SetTabState({"u-seq", /*closed=*/true, 3, "https://seq.test/1"});
+  ASSERT_TRUE(GetTabStateSync(&service1, "u-seq").first.has_value());
+
+  // Fence ThreadPool execution so service1's posted ~VisitsStore() stays queued
+  // while service2 opens the same path.
+  std::optional<base::test::TaskEnvironment::ParallelExecutionFence> fence(
+      std::in_place);
+  service1.Shutdown();
+  SettledVisitJournalService service2(/*in_memory=*/false, path);
+  SettledVisitJournalService service_other(/*in_memory=*/false, other_path);
+
+  // Same path MUST share one resource-keyed runner; distinct path MUST NOT.
+  ASSERT_NE(service1.store_task_runner_for_testing(), nullptr);
+  EXPECT_EQ(service1.store_task_runner_for_testing(),
+            service2.store_task_runner_for_testing());
+  EXPECT_NE(service1.store_task_runner_for_testing(),
+            service_other.store_task_runner_for_testing());
+
+  fence.reset();
+
+  EXPECT_EQ(GetLastOpenOutcomeSync(&service2),
+            VisitsStore::OpenOutcome::kOpened);
+  std::vector<VisitRow> visits = GetVisitsSync(&service2);
+  ASSERT_EQ(1u, visits.size());
+  EXPECT_EQ("https://seq.test/1", visits[0].url);
+  auto [persisted, live] = GetTabStateSync(&service2, "u-seq");
+  ASSERT_TRUE(persisted);
+  EXPECT_TRUE(persisted->closed);
+  EXPECT_EQ("https://seq.test/1", persisted->last_known_url);
+  EXPECT_FALSE(live.has_value());
+
+  service2.Shutdown();
+  service_other.Shutdown();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(SettledVisitJournalServiceTest,
+       OpenOutcomeObservableForCorruptAndLockedDb) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+
+  // 1. Corrupt DB is razed and reported as kRazedAndReopened.
+  const base::FilePath corrupt_path =
+      dir.GetPath().Append(FILE_PATH_LITERAL("CorruptTabVisits"));
+  ASSERT_TRUE(base::WriteFile(corrupt_path, "not a sqlite file"));
+  {
+    SettledVisitJournalService service(/*in_memory=*/false, corrupt_path);
+    EXPECT_EQ(GetLastOpenOutcomeSync(&service),
+              VisitsStore::OpenOutcome::kRazedAndReopened);
+    service.Shutdown();
+    task_environment_.RunUntilIdle();
+  }
+
+  // 2. Externally locked DB fails closed without deleting user data.
+  const base::FilePath locked_path =
+      dir.GetPath().Append(FILE_PATH_LITERAL("LockedTabVisits"));
+  {
+    VisitsStore external_holder;
+    ASSERT_TRUE(external_holder.Open(locked_path));
+    external_holder.Append("u-ext", "https://external-lock.test/",
+                           base::Time::Now());
+
+    SettledVisitJournalService service(/*in_memory=*/false, locked_path);
+    EXPECT_EQ(GetLastOpenOutcomeSync(&service),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+    EXPECT_TRUE(GetVisitsSync(&service).empty());
+    service.Shutdown();
+    task_environment_.RunUntilIdle();
+  }
+
+  VisitsStore verify;
+  ASSERT_TRUE(verify.Open(locked_path));
+  EXPECT_EQ(verify.last_open_outcome(), VisitsStore::OpenOutcome::kOpened);
+  ASSERT_EQ(1u, verify.RowCount());
+}
+
+// Standalone test outside BrowserTaskEnvironment (whose teardown calls
+// RunUntilIdle() / FlushForTesting() before ThreadPoolInstance::Shutdown(),
+// which would mask SKIP_ON_SHUTDOWN drops). Uses a manually owned
+// ThreadPoolInstance + ScopedThreadPoolExecutionFence so Shutdown() runs
+// synchronously on the starting sequence with zero sleeps or polling loops.
+TEST(SettledVisitJournalServiceShutdownTest,
+     QueuedWritesAndCloseSurviveThreadPoolShutdown) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(features::kTabVisitNav);
+  base::test::SingleThreadTaskEnvironment main_thread;
+
+  ASSERT_EQ(base::ThreadPoolInstance::Get(), nullptr);
+
+  struct ManualThreadPoolOwner {
+    ManualThreadPoolOwner() {
+      base::ThreadPoolInstance::CreateAndStartWithDefaultParams(
+          "RoamuxJournalShutdownTest");
+    }
+    ManualThreadPoolOwner(const ManualThreadPoolOwner&) = delete;
+    ManualThreadPoolOwner& operator=(const ManualThreadPoolOwner&) = delete;
+
+    void Shutdown() {
+      if (!shut_down_) {
+        shut_down_ = true;
+        base::ThreadPoolInstance::Get()->Shutdown();
+      }
+    }
+
+    ~ManualThreadPoolOwner() {
+      Shutdown();
+      base::ThreadPoolInstance::Get()->JoinForTesting();
+      base::ThreadPoolInstance::Set(nullptr);
+    }
+
+    bool shut_down_ = false;
+  };
+
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const base::FilePath path =
+      dir.GetPath().Append(FILE_PATH_LITERAL("RoamuxTabVisits"));
+
+  std::atomic<bool> skip_control_ran{false};
+  {
+    // Declared FIRST so it destroys LAST — after all service, runner, and
+    // fence references are released (thread_pool_instance.h:193-202).
+    ManualThreadPoolOwner pool;
+
+    {
+      SettledVisitJournalService service(/*in_memory=*/false, path);
+      ASSERT_EQ(0u, GetVisitsSync(&service).size());
+
+      scoped_refptr<base::SequencedTaskRunner> skip_control =
+          base::ThreadPool::CreateSequencedTaskRunner(
+              {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+               base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN});
+
+      // Hold an execution fence so every queued task below is guaranteed
+      // unstarted when ThreadPoolInstance::Shutdown() begins.
+      base::ScopedThreadPoolExecutionFence fence;
+
+      skip_control->PostTask(
+          FROM_HERE,
+          base::BindOnce([](std::atomic<bool>* ran) { ran->store(true); },
+                         &skip_control_ran));
+      service.RecordVisit("u-shutdown", GURL("https://shutdown-durable.test/"));
+      service.SetTabState({"u-shutdown", /*closed=*/true, /*window_id=*/4,
+                           "https://shutdown-durable.test/"});
+      service.Shutdown();
+
+      // Synchronous shutdown on the starting sequence while the fence is held:
+      // ThreadPoolImpl flips shutdown-started before updating CanRunPolicy, so
+      // BLOCK_SHUTDOWN tasks execute and SKIP_ON_SHUTDOWN tasks are skipped.
+      pool.Shutdown();
+    }
+  }
+
+  // Proves Shutdown() actually skipped unstarted SKIP_ON_SHUTDOWN tasks (i.e.
+  // this test cannot falsely pass via an implicit pre-shutdown flush).
+  EXPECT_FALSE(skip_control_ran.load());
+
+  // Reopen directly on disk: proves ~VisitsStore() ran (released the exclusive
+  // lock cleanly -> kOpened) and both queued writes landed durably.
+  VisitsStore reopened;
+  ASSERT_TRUE(reopened.Open(path));
+  EXPECT_EQ(reopened.last_open_outcome(), VisitsStore::OpenOutcome::kOpened);
+  std::vector<VisitRow> visits = reopened.ReadAll();
+  ASSERT_EQ(1u, visits.size());
+  EXPECT_EQ("u-shutdown", visits[0].tab_uid);
+  EXPECT_EQ("https://shutdown-durable.test/", visits[0].url);
+  std::optional<TabStateRow> state = reopened.GetTabState("u-shutdown");
+  ASSERT_TRUE(state);
+  EXPECT_TRUE(state->closed);
+  EXPECT_EQ(4, state->window_id);
+  EXPECT_EQ("https://shutdown-durable.test/", state->last_known_url);
 }
 
 }  // namespace

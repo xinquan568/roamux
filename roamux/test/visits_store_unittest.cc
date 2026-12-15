@@ -5,18 +5,23 @@
 
 #include "roamux/browser/tab_visit/visits_store.h"
 
+#include <unistd.h>
+
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_file_util.h"
 #include "base/time/time.h"
 #include "sql/database.h"
 #include "sql/meta_table.h"
 #include "sql/statement.h"
+#include "sql/test/test_vfs.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace roamux::tab_visit {
@@ -366,6 +371,322 @@ TEST_F(VisitsStoreTest, ClearGCsOnlyOrphanedClosedTabStates) {
   EXPECT_TRUE(has_live);     // live row never touched (§6.9).
   EXPECT_TRUE(has_kept);     // closed row with a surviving visit kept.
   EXPECT_FALSE(has_orphan);  // closed + orphaned row GC'd.
+}
+
+// --- roam-329: corruption-only recovery & observable OpenOutcome ---
+
+namespace {
+
+class FaultInjectingVfs : public sql::test::TestVfs {
+ public:
+  explicit FaultInjectingVfs(base::FilePath target_path)
+      : target_basename_(target_path.BaseName().AsUTF8Unsafe()) {}
+
+  void fail_all_opens_with(int code) { fail_all_opens_code_ = code; }
+  void fail_delete_with(int code) { fail_delete_code_ = code; }
+  void fail_open_after_delete_with(int code) {
+    fail_open_after_delete_code_ = code;
+  }
+
+  int Open(sqlite3_vfs* vfs,
+           const char* full_path,
+           sqlite3_file* result_file,
+           int requested_flags,
+           int* granted_flags) override {
+    if (MatchesTarget(full_path)) {
+      if (fail_all_opens_code_ != SQLITE_OK) {
+        return fail_all_opens_code_;
+      }
+      if (delete_succeeded_ && fail_open_after_delete_code_ != SQLITE_OK) {
+        return fail_open_after_delete_code_;
+      }
+    }
+    return TestVfs::Open(vfs, full_path, result_file, requested_flags,
+                         granted_flags);
+  }
+
+  int Delete(sqlite3_vfs* vfs, const char* full_path, int sync_dir) override {
+    if (MatchesTarget(full_path)) {
+      if (fail_delete_code_ != SQLITE_OK) {
+        return fail_delete_code_;
+      }
+      int rc = TestVfs::Delete(vfs, full_path, sync_dir);
+      if (rc == SQLITE_OK) {
+        delete_succeeded_ = true;
+      }
+      return rc;
+    }
+    return TestVfs::Delete(vfs, full_path, sync_dir);
+  }
+
+ private:
+  // Match by exact basename so macOS /var -> /private/var canonicalization
+  // inside sqlite3_open_v2() matches the same main DB file as Database::Delete,
+  // while excluding companion files like *-journal / *-wal.
+  bool MatchesTarget(const char* full_path) const {
+    return full_path && base::FilePath(full_path).BaseName().AsUTF8Unsafe() ==
+                            target_basename_;
+  }
+
+  std::string target_basename_;
+  int fail_all_opens_code_ = SQLITE_OK;
+  int fail_delete_code_ = SQLITE_OK;
+  int fail_open_after_delete_code_ = SQLITE_OK;
+  bool delete_succeeded_ = false;
+};
+
+}  // namespace
+
+TEST_F(VisitsStoreTest, OpenReportsCleanOutcomeForFreshAndExistingDb) {
+  {
+    VisitsStore store;
+    ASSERT_TRUE(store.Open(DbPath()));
+    EXPECT_EQ(store.last_open_outcome(), VisitsStore::OpenOutcome::kOpened);
+    store.Append("u", "https://clean.test/", base::Time::Now());
+  }
+  {
+    VisitsStore reopened;
+    ASSERT_TRUE(reopened.Open(DbPath()));
+    EXPECT_EQ(reopened.last_open_outcome(), VisitsStore::OpenOutcome::kOpened);
+    EXPECT_EQ(1u, reopened.RowCount());
+  }
+  {
+    VisitsStore mem_store;
+    ASSERT_TRUE(mem_store.OpenInMemory());
+    EXPECT_EQ(mem_store.last_open_outcome(), VisitsStore::OpenOutcome::kOpened);
+  }
+}
+
+TEST_F(VisitsStoreTest, CorruptDatabaseIsRazedAndReported) {
+  ASSERT_TRUE(base::WriteFile(DbPath(), "this is not a sqlite database"));
+  VisitsStore store;
+  ASSERT_TRUE(store.Open(DbPath()));
+  EXPECT_TRUE(store.is_open());
+  EXPECT_EQ(store.last_open_outcome(),
+            VisitsStore::OpenOutcome::kRazedAndReopened);
+  EXPECT_EQ(0u, store.RowCount());
+  store.Append("u", "https://after-raze.test/", base::Time::Now());
+  EXPECT_EQ(1u, store.RowCount());
+}
+
+TEST_F(VisitsStoreTest, IncompatibleFutureSchemaIsRazedAndReported) {
+  {
+    sql::Database db(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(db.Open(DbPath()));
+    sql::MetaTable meta;
+    ASSERT_TRUE(meta.Init(&db, /*version=*/99, /*compatible_version=*/99));
+  }
+  VisitsStore store;
+  ASSERT_TRUE(store.Open(DbPath()));
+  EXPECT_TRUE(store.is_open());
+  EXPECT_EQ(store.last_open_outcome(),
+            VisitsStore::OpenOutcome::kRazedAndReopened);
+  store.Append("u", "https://after-incompat.test/", base::Time::Now());
+  EXPECT_EQ(1u, store.RowCount());
+}
+
+TEST_F(VisitsStoreTest, LockContentionPreservesDatabaseAndFailsClosed) {
+  const base::Time t = base::Time::Now();
+  {
+    VisitsStore holder;
+    ASSERT_TRUE(holder.Open(DbPath()));
+    holder.Append("u-lock", "https://locked.test/", t);
+    holder.UpsertTabState(
+        {"u-lock", /*closed=*/true, 7, "https://locked.test/"});
+
+    // While `holder` holds SQLite's exclusive lock, a competing open MUST fail
+    // non-destructively, leave `probe` closed, and preserve the on-disk DB.
+    VisitsStore probe;
+    EXPECT_FALSE(probe.Open(DbPath()));
+    EXPECT_FALSE(probe.is_open());
+    EXPECT_EQ(probe.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
+
+  // Once `holder` closes, reopening recovers both rows intact.
+  VisitsStore reopened;
+  ASSERT_TRUE(reopened.Open(DbPath()));
+  EXPECT_EQ(reopened.last_open_outcome(), VisitsStore::OpenOutcome::kOpened);
+  std::vector<VisitRow> visits = reopened.ReadAll();
+  ASSERT_EQ(1u, visits.size());
+  EXPECT_EQ("u-lock", visits[0].tab_uid);
+  EXPECT_EQ("https://locked.test/", visits[0].url);
+  std::optional<TabStateRow> state = reopened.GetTabState("u-lock");
+  ASSERT_TRUE(state);
+  EXPECT_TRUE(state->closed);
+  EXPECT_EQ("https://locked.test/", state->last_known_url);
+}
+
+TEST_F(VisitsStoreTest, MissingMetadataPreservesDatabaseAndFailsClosed) {
+  // Case A: valid tables + sentinel row, but version & compatible_version keys
+  // missing from `meta` (getters return 0). Must NOT migrate or raze.
+  {
+    VisitsStore seed;
+    ASSERT_TRUE(seed.Open(DbPath()));
+    seed.Append("u-meta", "https://meta-missing.test/", base::Time::Now());
+  }
+  {
+    sql::Database db(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(db.Open(DbPath()));
+    ASSERT_TRUE(db.Execute(
+        "DELETE FROM meta WHERE key IN ('version','last_compatible_version')"));
+  }
+  {
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
+  {
+    sql::Database verify(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(verify.Open(DbPath()));
+    sql::Statement s(verify.GetUniqueStatement("SELECT url FROM visits"));
+    ASSERT_TRUE(s.Step());
+    EXPECT_EQ("https://meta-missing.test/", s.ColumnString(0));
+  }
+
+  // Case B: mixed invalid metadata — missing `version` (0) paired with future
+  // `last_compatible_version = 99`. Missing version must take precedence over
+  // incompatibility check so the database is preserved, not razed.
+  {
+    sql::Database db(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(db.Open(DbPath()));
+    ASSERT_TRUE(
+        db.Execute("INSERT OR REPLACE INTO meta(key,value) "
+                   "VALUES('last_compatible_version','99')"));
+  }
+  {
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
+  {
+    sql::Database verify(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(verify.Open(DbPath()));
+    sql::Statement s(verify.GetUniqueStatement("SELECT url FROM visits"));
+    ASSERT_TRUE(s.Step());
+    EXPECT_EQ("https://meta-missing.test/", s.ColumnString(0));
+  }
+}
+
+TEST_F(VisitsStoreTest,
+       GenericSqlSchemaFailurePreservesDatabaseAndFailsClosed) {
+  // Build a valid v2 DB with a sentinel `tab_state` row, but make `visits` a
+  // VIEW rather than a TABLE so `ALTER TABLE visits ADD COLUMN tab_uid ...`
+  // fails with a genuine non-corruption SQLITE_ERROR during InitSchema().
+  {
+    sql::Database db(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(db.Open(DbPath()));
+    sql::MetaTable meta;
+    ASSERT_TRUE(meta.Init(&db, /*version=*/2, /*compatible_version=*/1));
+    ASSERT_TRUE(
+        db.Execute("CREATE TABLE tab_state(restore_key TEXT PRIMARY KEY,"
+                   "closed INTEGER NOT NULL,window_id INTEGER NOT NULL,"
+                   "last_known_url TEXT NOT NULL)"));
+    ASSERT_TRUE(db.Execute("CREATE VIEW visits AS SELECT 1 AS id"));
+    ASSERT_TRUE(db.Execute(
+        "INSERT INTO tab_state(restore_key,closed,window_id,last_known_url) "
+        "VALUES('keep-me',1,5,'https://keep.test/')"));
+  }
+  {
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
+  // Sentinel row must survive untouched on disk.
+  {
+    sql::Database verify(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(verify.Open(DbPath()));
+    sql::Statement s(verify.GetUniqueStatement(
+        "SELECT last_known_url FROM tab_state WHERE restore_key='keep-me'"));
+    ASSERT_TRUE(s.Step());
+    EXPECT_EQ("https://keep.test/", s.ColumnString(0));
+  }
+}
+
+TEST_F(VisitsStoreTest, ReadOnlyFilePreservesDatabaseAndFailsClosed) {
+  if (geteuid() == 0) {
+    GTEST_SKIP() << "chmod 0444 does not restrict writes under root";
+  }
+  {
+    VisitsStore seed;
+    ASSERT_TRUE(seed.Open(DbPath()));
+    seed.Append("u-ro", "https://readonly.test/", base::Time::Now());
+  }
+  {
+    base::FilePermissionRestorer restorer(DbPath());
+    ASSERT_TRUE(base::SetPosixFilePermissions(DbPath(), 0444));
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
+  // Once writable again, the original row is intact.
+  VisitsStore reopened;
+  ASSERT_TRUE(reopened.Open(DbPath()));
+  EXPECT_EQ(reopened.last_open_outcome(), VisitsStore::OpenOutcome::kOpened);
+  std::vector<VisitRow> rows = reopened.ReadAll();
+  ASSERT_EQ(1u, rows.size());
+  EXPECT_EQ("https://readonly.test/", rows[0].url);
+}
+
+TEST_F(VisitsStoreTest, TransientIoFailurePreservesDatabaseAndFailsClosed) {
+  {
+    VisitsStore seed;
+    ASSERT_TRUE(seed.Open(DbPath()));
+    seed.Append("u-io", "https://ioerr.test/", base::Time::Now());
+  }
+  {
+    FaultInjectingVfs vfs(DbPath());
+    vfs.fail_all_opens_with(SQLITE_IOERR);
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
+  VisitsStore reopened;
+  ASSERT_TRUE(reopened.Open(DbPath()));
+  EXPECT_EQ(reopened.last_open_outcome(), VisitsStore::OpenOutcome::kOpened);
+  std::vector<VisitRow> rows = reopened.ReadAll();
+  ASSERT_EQ(1u, rows.size());
+  EXPECT_EQ("https://ioerr.test/", rows[0].url);
+}
+
+TEST_F(VisitsStoreTest, CorruptDatabaseDeleteFailureReportsDeleteFailed) {
+  ASSERT_TRUE(base::WriteFile(DbPath(), "this is not a sqlite database"));
+  {
+    FaultInjectingVfs vfs(DbPath());
+    vfs.fail_delete_with(SQLITE_IOERR_DELETE);
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kDeleteFailed);
+  }
+  EXPECT_TRUE(base::PathExists(DbPath()));
+}
+
+TEST_F(VisitsStoreTest,
+       CorruptDatabaseRazeFollowedByReopenFailureReportsRazedAndFailed) {
+  ASSERT_TRUE(base::WriteFile(DbPath(), "this is not a sqlite database"));
+  {
+    FaultInjectingVfs vfs(DbPath());
+    vfs.fail_open_after_delete_with(SQLITE_IOERR);
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kRazedAndFailed);
+  }
+  // Confirmed deletion occurred before the second open failed.
+  EXPECT_FALSE(base::PathExists(DbPath()));
 }
 
 }  // namespace
