@@ -2,11 +2,14 @@
 #include "roamux/browser/tab_visit/visits_store.h"
 
 #include <limits>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
+#include "base/strings/string_number_conversions.h"
 #include "sql/meta_table.h"
 #include "sql/sqlite_result_code_values.h"
 #include "sql/statement.h"
@@ -37,6 +40,26 @@ bool IsPositiveCorruptionError(int sqlite_error_code) {
   const int primary = sqlite_error_code & 0xff;
   return primary == static_cast<int>(sql::SqliteResultCode::kCorrupt) ||
          primary == static_cast<int>(sql::SqliteResultCode::kNotADatabase);
+}
+
+// Parses a strictly positive base-10 integer string with no surrounding
+// whitespace, sign, or trailing characters (unlike sqlite3_column_int64, which
+// accepts numeric prefixes such as "99junk").
+bool ParseStrictPositiveVersion(std::string_view value, int* out) {
+  if (value.empty()) {
+    return false;
+  }
+  for (unsigned char ch : value) {
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+  }
+  int parsed = 0;
+  if (!base::StringToInt(value, &parsed) || parsed <= 0) {
+    return false;
+  }
+  *out = parsed;
+  return true;
 }
 
 int64_t ToStorage(base::Time t) {
@@ -164,18 +187,33 @@ VisitsStore::InitSchemaStatus VisitsStore::InitSchema() {
       "window_id INTEGER NOT NULL,"
       "last_known_url TEXT NOT NULL)";
 
+  // Distinguish a fresh database from an existing journal whose `meta` table is
+  // missing: MetaTable::Init() would otherwise create a fresh v3 meta table
+  // over an unmigrated v1/v2 schema and report kOpened despite missing columns.
+  if (!sql::MetaTable::DoesTableExist(&db_) &&
+      (db_.DoesTableExist("visits") || db_.DoesTableExist("tab_state"))) {
+    return InitSchemaStatus::kError;
+  }
+
   sql::MetaTable meta;
   if (!meta.Init(&db_, kCurrentVersion, kCompatibleVersion)) {
     return InitSchemaStatus::kError;
   }
 
-  // Validate BOTH version numbers before evaluating compatibility: MetaTable
-  // getters return 0 on missing keys or read errors, so missing/invalid
-  // metadata must fail non-destructively rather than authorizing a raze or
-  // triggering forward migrations.
-  const int version = meta.GetVersionNumber();
-  const int compatible_version = meta.GetCompatibleVersionNumber();
-  if (version <= 0 || compatible_version <= 0) {
+  // Read both version values as strings and validate complete positive integer
+  // conversion plus `0 < compatible_version <= version` BEFORE authorizing
+  // incompatible-schema recovery: MetaTable's integer getters coerce prefixes
+  // like "99junk" via sqlite3_column_int64 and return 0 on read failures.
+  std::string version_str;
+  std::string compatible_version_str;
+  int version = 0;
+  int compatible_version = 0;
+  if (!meta.GetValue("version", &version_str) ||
+      !meta.GetValue("last_compatible_version", &compatible_version_str) ||
+      !ParseStrictPositiveVersion(version_str, &version) ||
+      !ParseStrictPositiveVersion(compatible_version_str,
+                                  &compatible_version) ||
+      compatible_version > version) {
     return InitSchemaStatus::kError;
   }
   if (compatible_version > kCurrentVersion) {

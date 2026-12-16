@@ -518,13 +518,35 @@ TEST_F(VisitsStoreTest, LockContentionPreservesDatabaseAndFailsClosed) {
 }
 
 TEST_F(VisitsStoreTest, MissingMetadataPreservesDatabaseAndFailsClosed) {
-  // Case A: valid tables + sentinel row, but version & compatible_version keys
-  // missing from `meta` (getters return 0). Must NOT migrate or raze.
+  auto verify_sentinels = [&]() {
+    sql::Database verify(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(verify.Open(DbPath()));
+    {
+      sql::Statement s(verify.GetUniqueStatement("SELECT url FROM visits"));
+      ASSERT_TRUE(s.Step());
+      EXPECT_EQ("https://meta-missing.test/", s.ColumnString(0));
+    }
+    {
+      sql::Statement s(verify.GetUniqueStatement(
+          "SELECT closed,window_id,last_known_url FROM tab_state "
+          "WHERE restore_key='u-meta'"));
+      ASSERT_TRUE(s.Step());
+      EXPECT_EQ(1, s.ColumnInt64(0));
+      EXPECT_EQ(12, s.ColumnInt64(1));
+      EXPECT_EQ("https://meta-missing.test/", s.ColumnString(2));
+    }
+  };
+
+  // Seed both visits and tab_state sentinels.
   {
     VisitsStore seed;
     ASSERT_TRUE(seed.Open(DbPath()));
     seed.Append("u-meta", "https://meta-missing.test/", base::Time::Now());
+    seed.UpsertTabState(
+        {"u-meta", /*closed=*/true, 12, "https://meta-missing.test/"});
   }
+
+  // Case A: version & compatible_version keys missing from `meta`.
   {
     sql::Database db(sql::Database::Tag("RoamuxSettledVisitJournal"));
     ASSERT_TRUE(db.Open(DbPath()));
@@ -538,15 +560,9 @@ TEST_F(VisitsStoreTest, MissingMetadataPreservesDatabaseAndFailsClosed) {
     EXPECT_EQ(store.last_open_outcome(),
               VisitsStore::OpenOutcome::kFailedPreservedFile);
   }
-  {
-    sql::Database verify(sql::Database::Tag("RoamuxSettledVisitJournal"));
-    ASSERT_TRUE(verify.Open(DbPath()));
-    sql::Statement s(verify.GetUniqueStatement("SELECT url FROM visits"));
-    ASSERT_TRUE(s.Step());
-    EXPECT_EQ("https://meta-missing.test/", s.ColumnString(0));
-  }
+  verify_sentinels();
 
-  // Case B: mixed invalid metadata — missing `version` (0) paired with future
+  // Case B: mixed invalid metadata — missing `version` paired with future
   // `last_compatible_version = 99`. Missing version must take precedence over
   // incompatibility check so the database is preserved, not razed.
   {
@@ -563,12 +579,88 @@ TEST_F(VisitsStoreTest, MissingMetadataPreservesDatabaseAndFailsClosed) {
     EXPECT_EQ(store.last_open_outcome(),
               VisitsStore::OpenOutcome::kFailedPreservedFile);
   }
+  verify_sentinels();
+
+  // Case C: malformed metadata (`"99junk"`) that SQLite integer coercion would
+  // prefix-parse as 99. Must NOT authorize destructive recovery.
+  {
+    sql::Database db(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(db.Open(DbPath()));
+    ASSERT_TRUE(
+        db.Execute("INSERT OR REPLACE INTO meta(key,value) "
+                   "VALUES('version','99'),"
+                   "('last_compatible_version','99junk')"));
+  }
+  {
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
+  verify_sentinels();
+
+  // Case D: internally inconsistent metadata (`compatible_version > version`).
+  {
+    sql::Database db(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(db.Open(DbPath()));
+    ASSERT_TRUE(
+        db.Execute("INSERT OR REPLACE INTO meta(key,value) "
+                   "VALUES('version','3'),('last_compatible_version','99')"));
+  }
+  {
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
+  verify_sentinels();
+}
+
+TEST_F(VisitsStoreTest,
+       ExistingV2JournalWithMissingMetaTablePreservesDatabaseAndFailsClosed) {
+  // Build a populated v2 journal (no `tab_uid` column), then drop `meta`.
+  // Open() must NOT let MetaTable::Init() bootstrap v3 over the unmigrated
+  // schema (which would falsely report kOpened while leaving visits unusable).
+  {
+    sql::Database db(sql::Database::Tag("RoamuxSettledVisitJournal"));
+    ASSERT_TRUE(db.Open(DbPath()));
+    ASSERT_TRUE(
+        db.Execute("CREATE TABLE visits(id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                   "url TEXT NOT NULL,visited_at INTEGER NOT NULL)"));
+    ASSERT_TRUE(
+        db.Execute("CREATE TABLE tab_state(restore_key TEXT PRIMARY KEY,"
+                   "closed INTEGER NOT NULL,window_id INTEGER NOT NULL,"
+                   "last_known_url TEXT NOT NULL)"));
+    ASSERT_TRUE(db.Execute(
+        "INSERT INTO visits(url,visited_at) VALUES('https://v2-nometa.test/',"
+        "42)"));
+    ASSERT_TRUE(db.Execute(
+        "INSERT INTO tab_state(restore_key,closed,window_id,last_known_url) "
+        "VALUES('k-v2',1,8,'https://v2-nometa.test/')"));
+  }
+  {
+    VisitsStore store;
+    EXPECT_FALSE(store.Open(DbPath()));
+    EXPECT_FALSE(store.is_open());
+    EXPECT_EQ(store.last_open_outcome(),
+              VisitsStore::OpenOutcome::kFailedPreservedFile);
+  }
   {
     sql::Database verify(sql::Database::Tag("RoamuxSettledVisitJournal"));
     ASSERT_TRUE(verify.Open(DbPath()));
-    sql::Statement s(verify.GetUniqueStatement("SELECT url FROM visits"));
-    ASSERT_TRUE(s.Step());
-    EXPECT_EQ("https://meta-missing.test/", s.ColumnString(0));
+    EXPECT_FALSE(sql::MetaTable::DoesTableExist(&verify));
+    sql::Statement v(verify.GetUniqueStatement("SELECT url FROM visits"));
+    ASSERT_TRUE(v.Step());
+    EXPECT_EQ("https://v2-nometa.test/", v.ColumnString(0));
+    sql::Statement ts(verify.GetUniqueStatement(
+        "SELECT closed,window_id,last_known_url FROM tab_state "
+        "WHERE restore_key='k-v2'"));
+    ASSERT_TRUE(ts.Step());
+    EXPECT_EQ(1, ts.ColumnInt64(0));
+    EXPECT_EQ(8, ts.ColumnInt64(1));
+    EXPECT_EQ("https://v2-nometa.test/", ts.ColumnString(2));
   }
 }
 

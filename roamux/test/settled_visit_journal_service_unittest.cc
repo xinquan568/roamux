@@ -393,10 +393,10 @@ TEST(SettledVisitJournalServiceShutdownTest,
       // unstarted when ThreadPoolInstance::Shutdown() begins.
       base::ScopedThreadPoolExecutionFence fence;
 
-      skip_control->PostTask(
+      ASSERT_TRUE(skip_control->PostTask(
           FROM_HERE,
           base::BindOnce([](std::atomic<bool>* ran) { ran->store(true); },
-                         &skip_control_ran));
+                         &skip_control_ran)));
       service.RecordVisit("u-shutdown", GURL("https://shutdown-durable.test/"));
       service.SetTabState({"u-shutdown", /*closed=*/true, /*window_id=*/4,
                            "https://shutdown-durable.test/"});
