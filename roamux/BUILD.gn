@@ -130,6 +130,7 @@ test("roamux_unittests") {
     "//roamux/common:crypto_passkey",
     "//roamux/utility/importer",
     "//sql",
+    "//sql:test_support",
     "//storage/common",
     "//testing/gtest",
     "//third_party/blink/public/common",
