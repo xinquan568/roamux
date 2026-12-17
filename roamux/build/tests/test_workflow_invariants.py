@@ -499,31 +499,34 @@ class WorkflowInvariantsTest(unittest.TestCase):
                         "the stamped version must derive from the pushed tag")
 
     def test_release_publish_is_recut_safe(self):
-        # roam-124 / roam-290: on a retry after an interrupted cut, stale DRAFTS for the tag are
-        # cleaned up by numeric id (NEVER a published release — published releases are refused),
-        # the fresh draft is tracked by exact id, assets are downloaded by asset id from that
-        # exact draft, and publish PATCHes that id. Global ban on gh release edit stays whole-file.
+        # roam-124 / roam-290 (E8-01): automatic DELETE is disabled because GitHub's DELETE API
+        # has no atomic draft-only precondition (a draft could be published between list and
+        # delete). Both pre-create and post-create passes reject any published release, stale
+        # drafts fail closed for manual operator removal, assets are downloaded strictly by asset
+        # ID from RELEASE_ID, and publish PATCHes that exact id (never gh release edit).
         text = _read("release.yml")
         self.assertIsNotNone(text, "release.yml missing")
         self.assertNotIn("gh release edit", text,
                          "publish must address the release by id, never by tag")
+        code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("-X DELETE", code,
+                         "release.yml must never automatically DELETE a release (E8-01: no atomic draft-only precondition)")
+        self.assertNotIn("--method DELETE", code)
         sign = _job_block(text, RELEASE_SIGN_JOB)
         self.assertIsNotNone(sign, f"release.yml missing {RELEASE_SIGN_JOB} job")
         lines = sign.splitlines()
-        self.assertTrue(any("-X DELETE" in l and "releases/" in l for l in lines),
-                        "stale drafts for the tag must be deleted by id before drafting")
         self.assertTrue(any("RELEASE_ID" in l and "GITHUB_ENV" in l for l in lines),
                         "the draft id must be captured for the publish step")
         # roam-285 (M2): the latest mark is CONDITIONAL (release_version.py --at-least);
         # the K2 feed contract is still expressed through make_latest on the by-id PATCH.
         self.assertTrue(any('make_latest="$ml"' in l for l in lines),
                         "publish must mark latest conditionally (K2 feed contract, roam-285)")
-        # roam-126: any deleted id must be numerically guarded.
+        # roam-126: captured release_id must be numerically guarded.
         self.assertTrue(any("*[!0-9]*" in l for l in lines),
-                        "the prior-release id must be numerically guarded")
-        # roam-290 (P5-02): staging must download assets by asset ID from RELEASE_ID, not by tag.
+                        "the captured release id must be numerically guarded")
+        # roam-290 (P5-02): staging must download assets by asset ID from release_id, not by tag.
         self.assertNotIn("gh release download", sign,
-                         "staging must download assets by asset ID from RELEASE_ID, never by tag")
+                         "staging must download assets by asset ID from release_id, never by tag")
         self.assertIn("releases/${release_id}/assets", sign,
                       "staging must resolve asset IDs from the created draft release_id")
 
@@ -539,18 +542,57 @@ class WorkflowInvariantsTest(unittest.TestCase):
             self.assertIn("--no-merges", l,
                           "rev-list must skip merge commits (Update-branch friction)")
 
+    @staticmethod
+    def _reconstruct_shell_commands(script):
+        cmds, cur = [], []
+        for line in script.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            cur.append(s)
+            if not s.endswith("\\"):
+                cmds.append(" ".join(c.rstrip("\\").strip() for c in cur))
+                cur = []
+        if cur:
+            cmds.append(" ".join(c.rstrip("\\").strip() for c in cur))
+        return cmds
+
+    @classmethod
+    def _assert_numeric_appcast_version(cls, sign_step_script):
+        cmds = cls._reconstruct_shell_commands(sign_step_script)
+        producers = [c for c in cmds
+                     if 'appcast_ver=' in c and "release_version.py" in c
+                     and '--tag "${TAG}"' in c and "--field bundle" in c]
+        assert len(producers) == 1, f"expected 1 numeric appcast_ver producer, got {producers}"
+        gen = [c for c in cmds if "generate_appcast.py" in c]
+        assert len(gen) == 1, f"expected 1 generate_appcast.py invocation, got {gen}"
+        assert '--version "${appcast_ver}"' in gen[0], (
+            f"generate_appcast.py must pass numeric --version \"${{appcast_ver}}\", got: {gen[0]}"
+        )
+        assert "TAG#v" not in gen[0], "appcast must never pass raw TAG#v (roam-141)"
+
     def test_release_versions_are_numeric_via_release_version(self):
-        # roam-141: Sparkle only orders numeric versions; the stamped CFBundleVersion and the
-        # appcast sparkle:version must come from release_version.py, not the raw tag string.
+        # roam-141 / roam-290 (E8-05): Sparkle only orders numeric versions; both the stamped
+        # CFBundleVersion (build) and the multi-line generate_appcast.py --version argument
+        # (sign-and-publish) must come from release_version.py --field bundle, never raw TAG#v.
         text = _read("release.yml")
         self.assertIsNotNone(text, "release.yml missing")
-        lines = text.splitlines()
-        self.assertTrue(any("release_version.py" in l and "--field bundle" in l for l in lines),
+        build_lines = (_job_block(text, RELEASE_BUILD_JOB) or "").splitlines()
+        self.assertTrue(any("release_version.py" in l and "--field bundle" in l for l in build_lines),
                         "the stamped bundle version must be derived numerically")
-        self.assertFalse(any("--bundle-version" in l and "GITHUB_REF_NAME#v" in l for l in lines),
+        self.assertFalse(any("--bundle-version" in l and "GITHUB_REF_NAME#v" in l for l in build_lines),
                          "rename_bundle must not stamp the raw tag string (roam-141)")
-        self.assertFalse(any("generate_appcast.py" in l and "TAG#v" in l for l in lines),
-                         "the appcast must not advertise the raw tag string (roam-141)")
+        sign_steps = _release_job_steps(RELEASE_SIGN_JOB)
+        sign_i = _release_step_index(sign_steps, f"name: {SIGN_STEP_NAME}")
+        self.assertIsNotNone(sign_i)
+        script = _step_run_script(sign_steps[sign_i]) or ""
+        self._assert_numeric_appcast_version(script)
+        # Regression (E8-05): replacing --version "${appcast_ver}" with "${TAG#v}" on a continued
+        # line must fail the check.
+        mutated = script.replace('--version "${appcast_ver}"', '--version "${TAG#v}"')
+        self.assertNotEqual(mutated, script)
+        with self.assertRaises(AssertionError):
+            self._assert_numeric_appcast_version(mutated)
 
     def test_release_runs_rebrand_channel_and_gate_in_order(self):
         # roam-132: the rebrand channel is a governed build step. It must run AFTER
@@ -2136,8 +2178,17 @@ class PinStalenessWorkflowTest(unittest.TestCase):
 # Self-hosted `build` holds zero secrets, no `environment:`, and `contents: read` only; hosted
 # `macos-26` `sign-and-publish` is the sole holder of `environment: release`, `contents: write`,
 # and all signing secrets, serialized via `roamux-release-publish`.
-RESOLVE_MODE_STEP_NAME = "Resolve signing mode (fail closed on signed until #90)"
+RESOLVE_MODE_STEP_NAME = '"Resolve signing mode (fail closed on signed until #90)"'
 HANDOFF_VALIDATE_STEP_NAME = "Validate unsigned handoff artifacts"
+CLEANUP_STEP_NAME = "Remove signing material"
+ALLOWED_RELEASE_SECRET_LINES = frozenset({
+    "ROAMUX_DEVELOPER_ID_CERT_P12: ${{ secrets.ROAMUX_DEVELOPER_ID_CERT_P12 }}",
+    "ROAMUX_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.ROAMUX_DEVELOPER_ID_CERT_PASSWORD }}",
+    "ROAMUX_NOTARY_KEY_ID: ${{ secrets.ROAMUX_NOTARY_KEY_ID }}",
+    "ROAMUX_NOTARY_ISSUER_ID: ${{ secrets.ROAMUX_NOTARY_ISSUER_ID }}",
+    "ROAMUX_NOTARY_PRIVATE_KEY: ${{ secrets.ROAMUX_NOTARY_PRIVATE_KEY }}",
+    "SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}",
+})
 
 
 class ReleaseRecutGateBuildJobBehaviourTest(ReleaseRecutGateBehaviourTest):
@@ -2156,11 +2207,27 @@ class ReleaseSigningIsolationTest(unittest.TestCase):
         return sorted(l.strip() for l in block.splitlines()[1:]
                       if l.strip() and not l.strip().startswith("#"))
 
+    @staticmethod
+    def _assert_mandatory_step(step_text, label):
+        assert _step_scalar(step_text, "if") is None, f"mandatory step {label} must not carry `if:`"
+        assert _step_scalar(step_text, "continue-on-error") is None, (
+            f"mandatory step {label} must not carry `continue-on-error:`"
+        )
+
     @classmethod
     def _assert_isolation(cls, text):
         jobs = _jobs(text)
         assert list(jobs.keys()) == [RELEASE_BUILD_JOB, RELEASE_SIGN_JOB], (
             f"release.yml must define exactly [{RELEASE_BUILD_JOB}, {RELEASE_SIGN_JOB}], got {list(jobs)}"
+        )
+        # Workflow header (before `jobs:`): top-level permissions read-only, zero top-level env/secrets.
+        header = text.split("\njobs:", 1)[0]
+        header_code = "\n".join(l for l in header.splitlines() if not l.lstrip().startswith("#"))
+        assert not re.search(r"\bsecrets\b", header_code), (
+            "workflow-level header must never reference `secrets` (would inherit into build)"
+        )
+        assert _top_level_key_block(text, "env") is None, (
+            "release.yml must not declare workflow-level `env:`"
         )
         top_perms = cls._permissions_list(_top_level_key_block(text, "permissions"))
         assert top_perms == ["contents: read"], (
@@ -2170,6 +2237,14 @@ class ReleaseSigningIsolationTest(unittest.TestCase):
         sign = jobs[RELEASE_SIGN_JOB]
         build_code = "\n".join(l for l in build.splitlines() if not l.lstrip().startswith("#"))
         sign_code = "\n".join(l for l in sign.splitlines() if not l.lstrip().startswith("#"))
+
+        # Whole-workflow secret allowlist (E8-06): ONLY the 6 exact signing-secret bindings may
+        # reference `secrets` in ANY expression syntax across the entire file.
+        all_code_lines = [l.strip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+        secret_lines = [l for l in all_code_lines if re.search(r"\bsecrets\b", l)]
+        assert set(secret_lines) == ALLOWED_RELEASE_SECRET_LINES and len(secret_lines) == 6, (
+            f"unexpected secret references across release.yml: {secret_lines}"
+        )
 
         # Self-hosted build job: read-only, no environment, zero secrets in any syntax.
         assert _runs_on_is_selfhosted(build.splitlines()), "build must run on the self-hosted builder"
@@ -2198,6 +2273,10 @@ class ReleaseSigningIsolationTest(unittest.TestCase):
         # Artifact handoff contract: distinct names, same-run download into runner.temp, isolated appcast output.
         build_steps = _job_steps(build)
         sign_steps = _job_steps(sign)
+        # All build steps except the final always() overlay restore must be unconditional & fail-loud.
+        for st in build_steps[:-1]:
+            cls._assert_mandatory_step(st, st.splitlines()[0].strip())
+
         up_build = [s for s in build_steps if "actions/upload-artifact@" in s]
         assert len(up_build) == 1, f"build must have exactly one artifact upload, got {len(up_build)}"
         up_w = _step_with(up_build[0])
@@ -2210,7 +2289,16 @@ class ReleaseSigningIsolationTest(unittest.TestCase):
         # Log unsigned artifact state in build must be unconditional (former steps.mode removed).
         unsigned_log = [s for s in build_steps if "sign_roamux.py --mode unsigned" in s]
         assert len(unsigned_log) == 1, "build must log unsigned artifact state"
-        assert _step_scalar(unsigned_log[0], "if") is None, "build unsigned logging step must be unconditional"
+        cls._assert_mandatory_step(unsigned_log[0], "Log unsigned artifact state")
+
+        # All sign-and-publish steps except final Remove signing material (which MUST be if: always())
+        # must execute unconditionally and propagate failures (E8-06).
+        for st in sign_steps[:-1]:
+            cls._assert_mandatory_step(st, st.splitlines()[0].strip())
+        cleanup = sign_steps[-1]
+        assert f"name: {CLEANUP_STEP_NAME}" in cleanup, "last step of sign-and-publish must be Remove signing material"
+        assert _step_scalar(cleanup, "if") == "always()", "Remove signing material must carry `if: always()`"
+        assert "keychain_cleanup.sh" in cleanup
 
         dl_sign = [s for s in sign_steps if "actions/download-artifact@" in s]
         assert len(dl_sign) == 1, f"sign-and-publish must have exactly one download-artifact, got {len(dl_sign)}"
@@ -2254,6 +2342,8 @@ class ReleaseSigningIsolationTest(unittest.TestCase):
         self._assert_isolation(good)
         mutations = {
             "top_level_write": good.replace("permissions:\n  contents: read", "permissions:\n  contents: write", 1),
+            "top_level_env_secret": good.replace("permissions:\n  contents: read\n",
+                                                 "permissions:\n  contents: read\nenv:\n  LEAK: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}\n", 1),
             "build_environment": good.replace("  build:\n    runs-on:", "  build:\n    environment: release\n    runs-on:", 1),
             "build_secret_dot": good.replace("        run: bash roamux/build/ci/require_ac_power.sh",
                                              "        env:\n          X: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}\n        run: bash roamux/build/ci/require_ac_power.sh", 1),
@@ -2261,6 +2351,21 @@ class ReleaseSigningIsolationTest(unittest.TestCase):
                                                  "        env:\n          X: ${{ secrets['SPARKLE_ED_PRIVATE_KEY'] }}\n        run: bash roamux/build/ci/require_ac_power.sh", 1),
             "build_secret_tojson": good.replace("        run: bash roamux/build/ci/require_ac_power.sh",
                                                 "        env:\n          X: ${{ toJSON(secrets) }}\n        run: bash roamux/build/ci/require_ac_power.sh", 1),
+            "sign_extra_bracket_secret": good.replace(
+                "          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}",
+                "          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}\n          EXTRA: ${{ secrets['SPARKLE_ED_PRIVATE_KEY'] }}", 1),
+            "apple_guard_if_false": good.replace(
+                f"      - name: {RESOLVE_MODE_STEP_NAME}\n        id: mode",
+                f"      - name: {RESOLVE_MODE_STEP_NAME}\n        if: false\n        id: mode", 1),
+            "apple_guard_continue_on_error": good.replace(
+                f"      - name: {RESOLVE_MODE_STEP_NAME}\n        id: mode",
+                f"      - name: {RESOLVE_MODE_STEP_NAME}\n        continue-on-error: true\n        id: mode", 1),
+            "handoff_validate_if_false": good.replace(
+                f"      - name: {HANDOFF_VALIDATE_STEP_NAME}\n        run: |",
+                f"      - name: {HANDOFF_VALIDATE_STEP_NAME}\n        if: false\n        run: |", 1),
+            "cleanup_missing_always": good.replace(
+                f"      - name: {CLEANUP_STEP_NAME}\n        if: always()",
+                f"      - name: {CLEANUP_STEP_NAME}", 1),
             "duplicate_artifact_name": good.replace(f"name: {UNSIGNED_ARTIFACT_NAME}", f"name: {FINAL_ARTIFACT_NAME}"),
             "download_run_id": good.replace(
                 f"          name: {UNSIGNED_ARTIFACT_NAME}\n          path: ${{{{ runner.temp }}}}/unsigned-artifacts",
@@ -2405,47 +2510,62 @@ class ReleaseHandoffValidationBehaviourTest(unittest.TestCase):
 FAKE_GH_DRAFT = r"""#!/bin/bash
 printf '%s\0' "$@" >> "${FAKE_GH_LOG:?}"; printf '\n' >> "${FAKE_GH_LOG}"
 state="${FAKE_GH_STATE:?}"
+tag="${FAKE_GH_TAG:?}"
 if [ "$1" = "api" ]; then
   if [ "$2" = "-X" ] && [ "$3" = "DELETE" ]; then
-    echo "deleted:$4" >> "$state"
-    exit 0
+    echo "unexpected-delete:$4" >> "$state"
+    exit 99
   fi
   if [ "$2" = "--paginate" ] && [ "$3" = "repos/xinquan568/roamux/releases" ]; then
     case "${FAKE_GH_SCENARIO:?}" in
       fresh)
         if grep -q '^created$' "$state" 2>/dev/null; then
-          printf '[{"id":501,"tag_name":"v0.0.1-alpha.11","draft":true}]\n'
+          printf '[{"id":501,"tag_name":"%s","draft":true}]\n' "$tag"
         else
           printf '[]\n'
+        fi ;;
+      multipage_fresh)
+        if grep -q '^created$' "$state" 2>/dev/null; then
+          printf '[{"id":10,"tag_name":"v0.0.1-alpha.9","draft":false}]\n[{"id":501,"tag_name":"%s","draft":true}]\n' "$tag"
+        else
+          printf '[{"id":10,"tag_name":"v0.0.1-alpha.9","draft":false}]\n[{"id":11,"tag_name":"v0.0.1-alpha.10","draft":false}]\n'
         fi ;;
       stale_draft)
-        if grep -q '^created$' "$state" 2>/dev/null; then
-          printf '[{"id":502,"tag_name":"v0.0.1-alpha.11","draft":true}]\n'
-        else
-          printf '[{"id":401,"tag_name":"v0.0.1-alpha.11","draft":true},{"id":99,"tag_name":"v0.0.1-alpha.10","draft":false}]\n'
-        fi ;;
+        printf '[{"id":401,"tag_name":"%s","draft":true},{"id":99,"tag_name":"v0.0.1-alpha.10","draft":false}]\n' "$tag" ;;
       intervening_published)
-        printf '[{"id":301,"tag_name":"v0.0.1-alpha.11","draft":false}]\n' ;;
-      duplicate_drafts_after_create)
+        printf '[{"id":301,"tag_name":"%s","draft":false}]\n' "$tag" ;;
+      published_page2)
+        printf '[{"id":10,"tag_name":"v0.0.1-alpha.9","draft":false}]\n[{"id":302,"tag_name":"%s","draft":false}]\n' "$tag" ;;
+      published_after_create)
         if grep -q '^created$' "$state" 2>/dev/null; then
-          printf '[{"id":501,"tag_name":"v0.0.1-alpha.11","draft":true},{"id":502,"tag_name":"v0.0.1-alpha.11","draft":true}]\n'
+          printf '[{"id":501,"tag_name":"%s","draft":true},{"id":600,"tag_name":"%s","draft":false}]\n' "$tag" "$tag"
         else
           printf '[]\n'
         fi ;;
+      duplicate_drafts_after_create)
+        if grep -q '^created$' "$state" 2>/dev/null; then
+          printf '[{"id":501,"tag_name":"%s","draft":true},{"id":502,"tag_name":"%s","draft":true}]\n' "$tag" "$tag"
+        else
+          printf '[]\n'
+        fi ;;
+      empty_ok) printf '' ;;
+      whitespace_ok) printf '   \n\t  ' ;;
+      null_element) printf '[null]\n' ;;
+      empty_object) printf '[{}]\n' ;;
       list_error)
         echo "gh: HTTP 502" >&2; exit 1 ;;
       *) exit 98 ;;
     esac
     exit 0
   fi
-  if [ "$2" = "repos/xinquan568/roamux/releases/501/assets" ] || [ "$2" = "repos/xinquan568/roamux/releases/502/assets" ]; then
+  if [ "$2" = "repos/xinquan568/roamux/releases/501/assets" ]; then
     printf '[{"id":9001,"name":"appcast.xml"},{"id":9002,"name":"Roamux.zip"},{"id":9003,"name":"Roamux.dmg"}]\n'
     exit 0
   fi
   if [ "$2" = "-H" ] && [ "$3" = "Accept: application/octet-stream" ]; then
     case "$4" in
-      repos/xinquan568/roamux/releases/assets/9001) printf '<rss/>'; exit 0 ;;
-      repos/xinquan568/roamux/releases/assets/9002) printf 'zipdata'; exit 0 ;;
+      repos/xinquan568/roamux/releases/assets/9001) printf '<rss>downloaded</rss>'; exit 0 ;;
+      repos/xinquan568/roamux/releases/assets/9002) printf 'downloaded-zip-bytes'; exit 0 ;;
     esac
   fi
   exit 99
@@ -2459,9 +2579,12 @@ exit 99
 
 
 class ReleaseDraftStagingBehaviourTest(unittest.TestCase):
-    """roam-290 (P5-02): behavioral execution of Create DRAFT release + staging-validate against
-    a fake gh — proves published releases are NEVER deleted, stale drafts are cleaned by numeric
-    ID, duplicate drafts fail closed, and staging downloads assets strictly by asset ID."""
+    """roam-290 (P5-02 / E8-01 / E8-07 / E8-08): behavioral execution of Create DRAFT release +
+    staging-validate in an isolated repo checkout with controlled VERSION and plists — proves
+    published releases and stale drafts are NEVER deleted automatically, malformed/empty listings
+    fail closed, multi-page responses are parsed faithfully, both ordinary and transition branches
+    pass the exact downloaded staging paths and flags to verify_appcast.py, and verifier failure
+    prevents RELEASE_ID export."""
 
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="roamux-draft-stage-"))
@@ -2471,31 +2594,44 @@ class ReleaseDraftStagingBehaviourTest(unittest.TestCase):
         self.script = _step_run_script(steps[i]) if i is not None else None
         self.bin = self.tmp / "bin"; self.bin.mkdir()
         gh = self.bin / "gh"; gh.write_text(FAKE_GH_DRAFT); gh.chmod(0o755)
-        # Stub python3 that intercepts ONLY verify_appcast.py (records argv and exits 0), delegating
-        # everything else (JSON parsing, release_version.py) to the real interpreter.
         self.verify_log = self.tmp / "verify.log"
         py_wrap = self.bin / "python3"
         py_wrap.write_text(
             f"#!/bin/bash\n"
             f"if [ \"${{1:-}}\" = \"roamux/app/appcast/verify_appcast.py\" ]; then\n"
             f"  printf '%s\\n' \"$@\" > \"{self.verify_log}\"\n"
-            f"  exit 0\n"
+            f"  exit \"${{FAKE_VERIFY_RC:-0}}\"\n"
             f"fi\n"
             f"exec \"{sys.executable}\" \"$@\"\n"
         )
         py_wrap.chmod(0o755)
+        # Controlled synthetic workdir with its own VERSION, release_version.py, and sparkle plists.
+        self.repo = self.tmp / "repo"
+        (self.repo / "roamux" / "build").mkdir(parents=True)
+        (self.repo / "roamux" / "app").mkdir(parents=True)
+        shutil.copy2(REPO_ROOT / "roamux" / "build" / "release_version.py",
+                     self.repo / "roamux" / "build" / "release_version.py")
+        shutil.copy2(REPO_ROOT / "roamux" / "app" / "sparkle-Info.plist",
+                     self.repo / "roamux" / "app" / "sparkle-Info.plist")
         self.rtemp = self.tmp / "rtemp"
         (self.rtemp / "unsigned-artifacts").mkdir(parents=True)
-        (self.rtemp / "unsigned-artifacts" / "Roamux.dmg").write_bytes(b"dmg")
-        (self.rtemp / "unsigned-artifacts" / "Roamux.zip").write_bytes(b"zip")
+        (self.rtemp / "unsigned-artifacts" / "Roamux.dmg").write_bytes(b"local-dmg")
+        (self.rtemp / "unsigned-artifacts" / "Roamux.zip").write_bytes(b"local-zip")
         (self.rtemp / "release-output").mkdir(parents=True)
-        (self.rtemp / "release-output" / "appcast.xml").write_text("<rss/>")
+        (self.rtemp / "release-output" / "appcast.xml").write_text("<rss>local</rss>")
         self.github_env = self.tmp / "github_env"
         self.gh_log = self.tmp / "gh.log"
         self.gh_state = self.tmp / "gh.state"
 
-    def _run(self, scenario):
+    def _run(self, scenario, *, version="0.0.1", with_transition_plist=False, verify_rc="0"):
         self.assertIsNotNone(self.script, f"missing {STAGING_STEP_NAME}")
+        (self.repo / "roamux" / "build" / "VERSION").write_text(f"ROAMUX_VERSION={version}\n")
+        trans = self.repo / "roamux" / "app" / "sparkle-rotation-signing-key.plist"
+        if with_transition_plist:
+            trans.write_text("<plist/>")
+        else:
+            trans.unlink(missing_ok=True)
+        tag = f"v{version}"
         self.github_env.write_text("")
         self.gh_log.unlink(missing_ok=True)
         self.gh_state.unlink(missing_ok=True)
@@ -2506,58 +2642,83 @@ class ReleaseDraftStagingBehaviourTest(unittest.TestCase):
             "RUNNER_TEMP": str(self.rtemp),
             "GITHUB_REPOSITORY": "xinquan568/roamux",
             "GITHUB_ENV": str(self.github_env),
-            "TAG": "v0.0.1-alpha.11",
+            "TAG": tag,
             "GH_TOKEN": "x",
             "FAKE_GH_SCENARIO": scenario,
+            "FAKE_GH_TAG": tag,
             "FAKE_GH_LOG": str(self.gh_log),
             "FAKE_GH_STATE": str(self.gh_state),
+            "FAKE_VERIFY_RC": verify_rc,
         }
         return subprocess.run(["/bin/bash", "-c", self.script], capture_output=True, text=True,
-                              env=e, cwd=str(REPO_ROOT), timeout=60)
+                              env=e, cwd=str(self.repo), timeout=60)
 
     def _calls(self):
         if not self.gh_log.exists():
             return []
         return [c.split("\0")[:-1] for c in self.gh_log.read_text().split("\n") if c]
 
-    def test_fresh_draft_creates_downloads_by_asset_id_and_exports_release_id(self):
-        r = self._run("fresh")
+    def test_ordinary_release_passes_exact_downloaded_paths_and_no_transition_flag(self):
+        r = self._run("fresh", version="0.0.1", with_transition_plist=False)
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
         self.assertIn("RELEASE_ID=501\n", self.github_env.read_text())
         calls = self._calls()
-        self.assertFalse(any("DELETE" in c for c in calls), "no delete on fresh tag")
+        self.assertFalse(any("DELETE" in c for c in calls))
         self.assertIn(["api", "-H", "Accept: application/octet-stream",
                        "repos/xinquan568/roamux/releases/assets/9001"], calls)
         self.assertIn(["api", "-H", "Accept: application/octet-stream",
                        "repos/xinquan568/roamux/releases/assets/9002"], calls)
-        vargs = self.verify_log.read_text().splitlines()
-        self.assertIn("--verify-bundle-plist", vargs)
-        self.assertIn("--version", vargs)
+        expected_argv = [
+            "roamux/app/appcast/verify_appcast.py",
+            "--appcast", str(self.rtemp / "roamux-staging" / "appcast.xml"),
+            "--artifact", str(self.rtemp / "roamux-staging" / "Roamux.zip"),
+            "--public-key-plist", "roamux/app/sparkle-Info.plist",
+            "--verify-bundle-plist",
+            "--version", "0.0.1",
+        ]
+        self.assertEqual(expected_argv, self.verify_log.read_text().splitlines())
+        # Prove staging downloaded the draft bytes, not the local unsigned-artifacts bytes.
+        self.assertEqual(b"downloaded-zip-bytes",
+                         (self.rtemp / "roamux-staging" / "Roamux.zip").read_bytes())
 
-    def test_stale_draft_is_deleted_by_id_before_creating_fresh_draft(self):
-        r = self._run("stale_draft")
+    def test_transition_release_passes_exact_transition_plist_and_version(self):
+        r = self._run("multipage_fresh", version="0.0.1-alpha.11", with_transition_plist=True)
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
-        self.assertIn("RELEASE_ID=502\n", self.github_env.read_text())
-        deletes = [c for c in self._calls() if "DELETE" in c]
-        self.assertEqual([["api", "-X", "DELETE", "repos/xinquan568/roamux/releases/401"]], deletes)
+        self.assertIn("RELEASE_ID=501\n", self.github_env.read_text())
+        expected_argv = [
+            "roamux/app/appcast/verify_appcast.py",
+            "--appcast", str(self.rtemp / "roamux-staging" / "appcast.xml"),
+            "--artifact", str(self.rtemp / "roamux-staging" / "Roamux.zip"),
+            "--public-key-plist", "roamux/app/sparkle-Info.plist",
+            "--verify-bundle-plist",
+            "--version", "0.0.1-alpha.11",
+            "--transition-signing-key-plist", "roamux/app/sparkle-rotation-signing-key.plist",
+        ]
+        self.assertEqual(expected_argv, self.verify_log.read_text().splitlines())
 
-    def test_intervening_published_release_is_refused_and_never_deleted(self):
-        r = self._run("intervening_published")
+    def test_verifier_failure_prevents_release_id_export(self):
+        r = self._run("fresh", version="0.0.1", verify_rc="1")
         self.assertNotEqual(0, r.returncode, r.stdout + r.stderr)
-        self.assertIn("::error::", r.stdout + r.stderr)
-        calls = self._calls()
-        self.assertFalse(any("DELETE" in c for c in calls), "a published release must NEVER be deleted")
-        self.assertFalse(any(c[:2] == ["release", "create"] for c in calls))
-        self.assertEqual("", self.github_env.read_text())
+        self.assertEqual("", self.github_env.read_text(),
+                         "RELEASE_ID must never be exported when verify_appcast.py fails")
 
-    def test_duplicate_drafts_after_create_fail_closed(self):
-        r = self._run("duplicate_drafts_after_create")
-        self.assertNotEqual(0, r.returncode, r.stdout + r.stderr)
-        self.assertIn("::error::", r.stdout + r.stderr)
-        self.assertEqual("", self.github_env.read_text())
+    def test_stale_draft_and_published_releases_refuse_without_delete(self):
+        for scenario in ("stale_draft", "intervening_published", "published_page2"):
+            with self.subTest(scenario=scenario):
+                r = self._run(scenario, version="0.0.1-alpha.11")
+                self.assertNotEqual(0, r.returncode, scenario + ": " + r.stdout + r.stderr)
+                self.assertIn("::error::", r.stdout + r.stderr)
+                calls = self._calls()
+                self.assertFalse(any("DELETE" in c for c in calls), f"{scenario}: DELETE is forbidden")
+                self.assertFalse(any(c[:2] == ["release", "create"] for c in calls))
+                self.assertEqual("", self.github_env.read_text())
 
-    def test_list_lookup_failure_fails_closed_without_delete(self):
-        r = self._run("list_error")
-        self.assertNotEqual(0, r.returncode, r.stdout + r.stderr)
-        self.assertIn("::error::", r.stdout + r.stderr)
-        self.assertFalse(any("DELETE" in c for c in self._calls()))
+    def test_post_create_races_and_malformed_or_empty_listings_fail_closed(self):
+        for scenario in ("published_after_create", "duplicate_drafts_after_create",
+                         "empty_ok", "whitespace_ok", "null_element", "empty_object", "list_error"):
+            with self.subTest(scenario=scenario):
+                r = self._run(scenario, version="0.0.1-alpha.11")
+                self.assertNotEqual(0, r.returncode, scenario + ": " + r.stdout + r.stderr)
+                self.assertIn("::error::", r.stdout + r.stderr)
+                self.assertFalse(any("DELETE" in c for c in self._calls()))
+                self.assertEqual("", self.github_env.read_text())

@@ -28,15 +28,20 @@ import binascii
 import pathlib
 import plistlib
 import posixpath
+import re
 import stat
+import struct
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 import ed25519_ref as ed  # same directory: on sys.path both as a script and under the tests
 
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 BUNDLE_INFO_PLIST_MEMBER = "Roamux.app/Contents/Info.plist"
+_PROTECTED_ANCESTORS_NORM = frozenset({"roamux.app", "roamux.app/contents"})
+_ALLOWED_ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 MAX_BUNDLE_PLIST_BYTES = 1_048_576
 # roam-290: the designated single chained-rotation transition release and the pinned
 # pre-rotation production public key that signs it (so existing alpha.10 installs verify
@@ -44,6 +49,11 @@ MAX_BUNDLE_PLIST_BYTES = 1_048_576
 # rotated SUPublicEDKey for subsequent releases).
 TRANSITION_VERSION = "0.0.1-alpha.11"
 PREVIOUS_PRODUCTION_PUBLIC_KEY = "VhHW37r/RYqzm5WITbR9sUN9a8PJjqs3p4Gx0bQ8zz4="
+# Canonical SemVer-like Roamux version grammar (no leading zeros on numeric components,
+# matching release_version.py so aliases like 0.0.1-alpha.011 cannot bypass transition policy).
+_NUM_RE = r"(?:0|[1-9]\d*)"
+_CANONICAL_VERSION_RE = re.compile(
+    rf"^{_NUM_RE}\.{_NUM_RE}\.{_NUM_RE}(?:-(?:alpha|beta|rc)\.{_NUM_RE})?$")
 
 
 class StagingValidationError(Exception):
@@ -94,7 +104,115 @@ def _normalize_zip_member(name):
     cleaned = name.replace("\\", "/")
     while cleaned.startswith("/"):
         cleaned = cleaned[1:]
-    return posixpath.normpath(cleaned).lower()
+    cleaned = cleaned.rstrip("/")
+    return posixpath.normpath(cleaned).lower() if cleaned else ""
+
+
+def _read_local_header_and_name(fp, info):
+    """Read raw ZIP local file header for `info` and return (compress_type, raw_name_bytes, data_offset).
+    Rejects truncated headers, bad signatures, and embedded NUL bytes (which Python's ZipInfo
+    silently truncates at)."""
+    fp.seek(info.header_offset)
+    hdr = fp.read(30)
+    if len(hdr) != 30:
+        raise StagingValidationError("truncated ZIP local file header")
+    sig, _ver, _flags, method, _mtime, _mdate, _crc, _csize, _usize, fname_len, extra_len = (
+        struct.unpack("<4sHHHHHIIIHH", hdr))
+    if sig != b"PK\x03\x04":
+        raise StagingValidationError("invalid ZIP local file header signature")
+    raw_name = fp.read(fname_len)
+    if len(raw_name) != fname_len:
+        raise StagingValidationError("truncated ZIP local filename")
+    if b"\x00" in raw_name:
+        raise StagingValidationError("ZIP archive contains embedded NUL byte in member filename")
+    data_offset = info.header_offset + 30 + fname_len + extra_len
+    return method, raw_name, data_offset
+
+
+def _bounded_extract_member(fp, info):
+    """Extract `info`'s payload directly from its raw local data stream with strict compression
+    method filtering, full stream-EOF bounded decompression (immune to forged central-directory
+    file_size truncation), and exact size + CRC-32 validation."""
+    if info.compress_type not in _ALLOWED_ZIP_METHODS:
+        raise StagingValidationError(
+            f"unsupported ZIP compression method {info.compress_type} for {BUNDLE_INFO_PLIST_MEMBER}")
+    if info.file_size < 0 or info.file_size > MAX_BUNDLE_PLIST_BYTES:
+        raise StagingValidationError(
+            f"{BUNDLE_INFO_PLIST_MEMBER} declared size {info.file_size} exceeds {MAX_BUNDLE_PLIST_BYTES} bytes")
+    if info.compress_size < 0:
+        raise StagingValidationError(f"negative compressed size for {BUNDLE_INFO_PLIST_MEMBER}")
+
+    local_method, raw_name, data_offset = _read_local_header_and_name(fp, info)
+    if local_method != info.compress_type:
+        raise StagingValidationError(
+            f"ZIP local/central compression method mismatch for {BUNDLE_INFO_PLIST_MEMBER}")
+    enc = "utf-8" if (info.flag_bits & 0x800) else "cp437"
+    try:
+        local_name = raw_name.decode(enc)
+    except UnicodeDecodeError:
+        raise StagingValidationError("undecodable ZIP local filename") from None
+    if local_name != info.filename:
+        raise StagingValidationError(
+            f"ZIP local/central filename mismatch: {local_name!r} != {info.filename!r}")
+
+    fp.seek(data_offset)
+    if info.compress_type == zipfile.ZIP_STORED:
+        if info.compress_size != info.file_size:
+            raise StagingValidationError(
+                f"stored {BUNDLE_INFO_PLIST_MEMBER} compress_size {info.compress_size} != file_size {info.file_size}")
+        raw = fp.read(info.compress_size)
+        if len(raw) != info.compress_size:
+            raise StagingValidationError(f"truncated ZIP payload for {BUNDLE_INFO_PLIST_MEMBER}")
+    else:
+        # ZIP_DEFLATED: stream-decompress in chunks with an exact byte cap and require true deflate EOF.
+        decomp = zlib.decompressobj(-zlib.MAX_WBITS)
+        remaining = info.compress_size
+        chunks = []
+        total = 0
+        while remaining > 0:
+            chunk = fp.read(min(remaining, 65536))
+            if not chunk:
+                raise StagingValidationError(f"truncated ZIP payload for {BUNDLE_INFO_PLIST_MEMBER}")
+            remaining -= len(chunk)
+            try:
+                out = decomp.decompress(chunk, MAX_BUNDLE_PLIST_BYTES + 1 - total)
+            except zlib.error as e:
+                raise StagingValidationError(f"corrupt deflate stream for {BUNDLE_INFO_PLIST_MEMBER}: {e}") from None
+            total += len(out)
+            if total > MAX_BUNDLE_PLIST_BYTES:
+                raise StagingValidationError(
+                    f"{BUNDLE_INFO_PLIST_MEMBER} decompressed size exceeds {MAX_BUNDLE_PLIST_BYTES} bytes")
+            chunks.append(out)
+            if decomp.unconsumed_tail:
+                raise StagingValidationError(
+                    f"{BUNDLE_INFO_PLIST_MEMBER} decompressed size exceeds {MAX_BUNDLE_PLIST_BYTES} bytes")
+        try:
+            tail = decomp.flush(MAX_BUNDLE_PLIST_BYTES + 1 - total)
+        except zlib.error as e:
+            raise StagingValidationError(f"corrupt deflate stream for {BUNDLE_INFO_PLIST_MEMBER}: {e}") from None
+        total += len(tail)
+        if total > MAX_BUNDLE_PLIST_BYTES:
+            raise StagingValidationError(
+                f"{BUNDLE_INFO_PLIST_MEMBER} decompressed size exceeds {MAX_BUNDLE_PLIST_BYTES} bytes")
+        chunks.append(tail)
+        if not decomp.eof or decomp.unused_data:
+            raise StagingValidationError(
+                f"{BUNDLE_INFO_PLIST_MEMBER} deflate stream did not terminate cleanly at EOF")
+        raw = b"".join(chunks)
+
+    if len(raw) != info.file_size:
+        raise StagingValidationError(
+            f"{BUNDLE_INFO_PLIST_MEMBER} decompressed size {len(raw)} != declared file_size {info.file_size}")
+    if (zlib.crc32(raw) & 0xFFFFFFFF) != info.CRC:
+        raise StagingValidationError(f"{BUNDLE_INFO_PLIST_MEMBER} CRC-32 mismatch")
+    return raw
+
+
+def _is_zip_directory(info):
+    mode = (info.external_attr >> 16) & 0o170000
+    if mode != 0:
+        return stat.S_ISDIR(mode)
+    return info.is_dir()
 
 
 def verify_bundle_plist(artifact_path, expected_public_key_bytes):
@@ -102,15 +220,24 @@ def verify_bundle_plist(artifact_path, expected_public_key_bytes):
     no filesystem extraction) and assert its SUPublicEDKey matches expected_public_key_bytes
     and SUVerifyUpdateBeforeExtraction is strictly boolean True."""
     target_norm = BUNDLE_INFO_PLIST_MEMBER.lower()
+    art = pathlib.Path(artifact_path)
     try:
-        zf = zipfile.ZipFile(pathlib.Path(artifact_path), "r")
+        zf = zipfile.ZipFile(art, "r")
     except zipfile.BadZipFile:
         raise StagingValidationError(
             f"artifact is not a valid ZIP archive: {artifact_path}") from None
-    with zf:
+    with zf, open(art, "rb") as fp:
         candidates = []
         for info in zf.infolist():
-            if info.filename == BUNDLE_INFO_PLIST_MEMBER or _normalize_zip_member(info.filename) == target_norm:
+            # Reject embedded NULs in raw local headers across the archive (Python's ZipInfo
+            # truncates filenames at NUL, which could hide a NUL-suffixed alias).
+            _read_local_header_and_name(fp, info)
+            norm = _normalize_zip_member(info.filename)
+            if norm in _PROTECTED_ANCESTORS_NORM:
+                if not _is_zip_directory(info):
+                    raise StagingValidationError(
+                        f"protected bundle ancestor {info.filename!r} is not a directory")
+            if info.filename == BUNDLE_INFO_PLIST_MEMBER or norm == target_norm:
                 candidates.append(info)
         if not candidates:
             raise StagingValidationError(
@@ -132,11 +259,7 @@ def verify_bundle_plist(artifact_path, expected_public_key_bytes):
         elif info.is_dir():
             raise StagingValidationError(
                 f"{BUNDLE_INFO_PLIST_MEMBER} in archive is a directory, not a regular file")
-        with zf.open(info, "r") as f:
-            raw = f.read(MAX_BUNDLE_PLIST_BYTES + 1)
-        if len(raw) > MAX_BUNDLE_PLIST_BYTES:
-            raise StagingValidationError(
-                f"{BUNDLE_INFO_PLIST_MEMBER} decompressed size exceeds {MAX_BUNDLE_PLIST_BYTES} bytes")
+        raw = _bounded_extract_member(fp, info)
     try:
         entries = plistlib.loads(raw)
     except Exception as e:  # noqa: BLE001
@@ -163,6 +286,7 @@ def validate_transition_plist_policy(version, prod_plist_path, transition_plist_
     """Enforce the roam-290 single-transition policy independently of file presence.
 
     Returns (signing_public_key_bytes, bundled_public_key_bytes).
+    - Rejects noncanonical version spellings (e.g. leading zeros like 0.0.1-alpha.011).
     - When version == TRANSITION_VERSION: transition_plist_path is REQUIRED, its
       ROAMUXTransitionVersion must match TRANSITION_VERSION, its SUPublicEDKey must decode to
       the pinned previous production key bytes, and prod_plist_path's SUPublicEDKey must decode
@@ -176,6 +300,12 @@ def validate_transition_plist_policy(version, prod_plist_path, transition_plist_
             raise StagingValidationError(
                 "--transition-signing-key-plist requires --version")
         return bundled_key, bundled_key
+
+    if not isinstance(version, str) or not _CANONICAL_VERSION_RE.match(version):
+        raise StagingValidationError(
+            f"noncanonical or unparseable --version {version!r} "
+            "(expected canonical MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-(alpha|beta|rc).N "
+            "with no leading zeros)")
 
     if version == TRANSITION_VERSION:
         if transition_plist_path is None:

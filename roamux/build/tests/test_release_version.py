@@ -30,9 +30,12 @@ class BundleVersionTest(unittest.TestCase):
         self.assertEqual(rv.bundle_version("v0.0.1"), "0.0.1.9.0")
 
     def test_bad_tag_rejected(self):
-        for bad in ["1.0", "v0.0.1-gamma.1", "v0.0.1-alpha", "nope"]:
+        for bad in ["1.0", "v0.0.1-gamma.1", "v0.0.1-alpha", "nope",
+                    # roam-290 (E8-04): noncanonical leading zeros must be rejected.
+                    "v0.0.1-alpha.011", "0.0.1-alpha.011", "v00.0.1", "v0.01.0", "v0.0.01"]:
             with self.assertRaises(ValueError, msg=bad):
                 rv.bundle_version(bad)
+            self.assertFalse(rv.check_tag(bad, source_version=rv.short_version(bad)), msg=bad)
 
     def test_short_version_is_human(self):
         self.assertEqual(rv.short_version("v0.0.1-alpha.3"), "0.0.1-alpha.3")

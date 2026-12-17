@@ -10,12 +10,15 @@ import pathlib
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 APPCAST = (pathlib.Path(__file__).resolve().parent.parent.parent / "app" /
            "appcast")
@@ -366,23 +369,60 @@ class VerifyAppcastBundleAndTransitionTest(unittest.TestCase):
         return appcast
 
     def _make_bundle_zip(self, name, plist_bytes, member_name="Roamux.app/Contents/Info.plist",
-                         external_attr=None, extra_members=()):
+                         external_attr=None, extra_members=(), compression=zipfile.ZIP_DEFLATED):
         zpath = self.tmp / name
-        with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            if plist_bytes is not None:
-                if external_attr is None:
-                    zf.writestr(member_name, plist_bytes)
-                else:
-                    zi = zipfile.ZipInfo(member_name)
-                    zi.external_attr = external_attr
-                    zf.writestr(zi, plist_bytes)
-            for mname, mbytes, mattr in extra_members:
-                if mattr is None:
-                    zf.writestr(mname, mbytes)
-                else:
-                    zi = zipfile.ZipInfo(mname)
-                    zi.external_attr = mattr
-                    zf.writestr(zi, mbytes)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(zpath, "w", compression=compression) as zf:
+                if plist_bytes is not None:
+                    if external_attr is None:
+                        zf.writestr(member_name, plist_bytes)
+                    else:
+                        zi = zipfile.ZipInfo(member_name)
+                        zi.compress_type = compression
+                        zi.external_attr = external_attr
+                        zf.writestr(zi, plist_bytes)
+                for mname, mbytes, mattr in extra_members:
+                    if mattr is None:
+                        zf.writestr(mname, mbytes)
+                    else:
+                        zi = zipfile.ZipInfo(mname)
+                        zi.compress_type = compression
+                        zi.external_attr = mattr
+                        zf.writestr(zi, mbytes)
+        return zpath
+
+    def _make_forged_size_bomb_zip(self, name, valid_plist_bytes):
+        """roam-290 (E8-02): build a ZIP whose deflate stream decompresses to >1 MiB
+        (valid_plist_bytes + trailing padding), while central/local headers forge file_size and CRC
+        to describe ONLY the valid plist prefix — defeating ZipExtFile.read(limit) truncation."""
+        bomb_payload = valid_plist_bytes + (b" " * (verify_appcast.MAX_BUNDLE_PLIST_BYTES + 4096))
+        zpath = self._make_bundle_zip(name, bomb_payload, compression=zipfile.ZIP_DEFLATED)
+        raw = bytearray(zpath.read_bytes())
+        real_crc = zlib.crc32(bomb_payload) & 0xFFFFFFFF
+        real_usize = len(bomb_payload)
+        fake_crc = zlib.crc32(valid_plist_bytes) & 0xFFFFFFFF
+        fake_usize = len(valid_plist_bytes)
+        # Patch both local header (offset 14: crc, 22: usize) and central dir entry.
+        self.assertEqual(raw[0:4], b"PK\x03\x04")
+        struct.pack_into("<I", raw, 14, fake_crc)
+        struct.pack_into("<I", raw, 22, fake_usize)
+        cd = raw.index(b"PK\x01\x02")
+        self.assertEqual(struct.unpack_from("<I", raw, cd + 16)[0], real_crc)
+        self.assertEqual(struct.unpack_from("<I", raw, cd + 24)[0], real_usize)
+        struct.pack_into("<I", raw, cd + 16, fake_crc)
+        struct.pack_into("<I", raw, cd + 24, fake_usize)
+        zpath.write_bytes(bytes(raw))
+        return zpath
+
+    def _make_nul_filename_zip(self, name, plist_bytes):
+        """roam-290 (E8-03): construct a ZIP whose raw member filename contains an embedded NUL
+        ('Roamux.app/Contents/Info.plist\\x00.evil'), which Python's ZipInfo truncates at NUL."""
+        placeholder = "Roamux.app/Contents/Info.plistXevil"
+        zpath = self._make_bundle_zip(name, plist_bytes, member_name=placeholder)
+        raw = zpath.read_bytes().replace(placeholder.encode("ascii"),
+                                         b"Roamux.app/Contents/Info.plist\x00evil")
+        zpath.write_bytes(raw)
         return zpath
 
     def _plist_bytes(self, entries, fmt=plistlib.FMT_XML):
@@ -443,6 +483,14 @@ class VerifyAppcastBundleAndTransitionTest(unittest.TestCase):
             ("symlink_plist", self._make_bundle_zip("sym.zip", b"/etc/passwd",
              external_attr=(0o120777 << 16)), "regular file"),
             ("oversized_decompressed", self._make_bundle_zip("big.zip", oversized), "exceeds"),
+            ("forged_size_bomb", self._make_forged_size_bomb_zip("forged-bomb.zip", good_plist), "exceeds"),
+            ("unsupported_bzip2", self._make_bundle_zip("bzip2.zip", good_plist,
+             compression=zipfile.ZIP_BZIP2), "compression method"),
+            ("nul_in_filename", self._make_nul_filename_zip("nul-name.zip", good_plist), "NUL"),
+            ("symlinked_contents_ancestor", self._make_bundle_zip("sym-ancestor.zip", good_plist,
+             extra_members=[("Roamux.app/Contents", b"/tmp/evil", (0o120777 << 16))]), "ancestor"),
+            ("symlinked_app_ancestor", self._make_bundle_zip("sym-app.zip", good_plist,
+             extra_members=[("Roamux.app", b"/tmp/evil", (0o120777 << 16))]), "ancestor"),
             ("non_dict_root", self._make_bundle_zip("list-root.zip",
              plistlib.dumps(["not", "a", "dict"])), "dictionary"),
             ("corrupt_plist_bytes", self._make_bundle_zip("corrupt-plist.zip", b"<<<not plist>>>"), "parse"),
@@ -621,6 +669,13 @@ class VerifyAppcastBundleAndTransitionTest(unittest.TestCase):
             version=verify_appcast.TRANSITION_VERSION,
             expected_previous_public_key_b64=self.old_pub_b64)
         self.assertIn("match", msg)
+
+        # 11) Noncanonical version alias (0.0.1-alpha.011) -> refused (cannot bypass rotation policy, E8-04).
+        msg = self._refused(
+            appcast_path=ac_old_sig_old_bundle, artifact_path=old_bundle_zip, plist_path=self.old_plist,
+            verify_bundle_plist=True, version="0.0.1-alpha.011",
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("noncanonical", msg)
 
     def test_cli_enforces_transition_policy(self):
         pb = self._plist_bytes({"SUPublicEDKey": self.new_pub_b64, "SUVerifyUpdateBeforeExtraction": True})

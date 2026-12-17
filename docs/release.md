@@ -22,12 +22,13 @@ the shared self-hosted builder:
    isolated `$RUNNER_TEMP` directory and validates that it contains the exact regular-file pair
    `{Roamux.dmg, Roamux.zip}`; vendors Sparkle (`bin/sign_update`, R16 SHA-256 verified); signs both
    artifacts with `SPARKLE_ED_PRIVATE_KEY` (sole step, `umask 077`, `EXIT` trap) and writes
-   `appcast.xml` into a fresh trusted output directory; creates a draft (refusing any published
-   release and cleaning only stale drafts by numeric ID); downloads `appcast.xml` and `Roamux.zip`
-   strictly by asset ID from that exact draft; runs public-key-only staging validation (signature +
-   bundled `Roamux.app/Contents/Info.plist` continuity + enforced single-transition rotation policy);
-   publishes with conditional `make_latest`; uploads final `roamux-macos-universal2`; and runs
-   `keychain_cleanup.sh` in `if: always()`.
+   `appcast.xml` into a fresh trusted output directory; creates a draft (failing closed if any
+   published release or stale draft already exists for the tag — automatic `DELETE` is disabled
+   because GitHub's release delete API has no atomic draft-only precondition); downloads
+   `appcast.xml` and `Roamux.zip` strictly by asset ID from that exact draft; runs public-key-only
+   staging validation (signature + bundled `Roamux.app/Contents/Info.plist` continuity + enforced
+   single-transition rotation policy); publishes with conditional `make_latest`; uploads final
+   `roamux-macos-universal2`; and runs `keychain_cleanup.sh` in `if: always()`.
 
 **Residual trust limitation.** Isolating signing onto hosted `macos-26` removes the private key from
 the shared builder, but `sign-and-publish` still signs application bytes compiled on the shared
@@ -98,14 +99,17 @@ publish PATCH.
 
 ## Interrupted cuts and stale drafts (roam-290)
 
-`sign-and-publish` inspects paginated `/releases` fail-closed before creating a draft:
+`sign-and-publish` inspects paginated `/releases` fail-closed (validating non-empty JSON pages and
+record schemas) before and after creating a draft:
 
-- If **any published** release exists for `TAG`, the step fails closed and **never deletes it**.
-- Any stale **draft** (`draft == true`) for `TAG` left by an interrupted cut is deleted by numeric
-  ID before creating the fresh draft.
-- After `gh release create --draft`, the step verifies **exactly one** draft exists for `TAG`,
-  downloads `appcast.xml` and `Roamux.zip` strictly by **asset ID** from that `RELEASE_ID`, runs
-  staging validation, and publishes that exact `RELEASE_ID`.
+- **Automatic `DELETE` is disabled:** GitHub's `DELETE /releases/{id}` endpoint has no atomic
+  draft-only precondition, so deleting by ID after a list snapshot could race with publication. If
+  **any published** release or **any stale draft** exists for `TAG`, the step fails closed naming
+  the release ID(s). For a stale draft left by an interrupted cut, confirm it is still a draft and
+  delete it manually before retrying.
+- After `gh release create --draft`, the step verifies **zero published releases** and **exactly
+  one** draft exist for `TAG`, downloads `appcast.xml` and `Roamux.zip` strictly by **asset ID**
+  from that `RELEASE_ID`, runs staging validation, and publishes that exact `RELEASE_ID`.
 
 A cut that failed **after** publish is, by design, not retryable under the same version.
 
@@ -178,12 +182,27 @@ designated transition release (**`v0.0.1-alpha.11`**):
      spanning multiple daily check cycles, or until every personal installation is confirmed on
      `alpha.11`) and do **not** promote any competing release to `latest` during that window.
    - **Authenticated manual recovery route** if an `alpha.10` installation missed the window:
-     download `Roamux.zip` and `appcast.xml` directly from the `v0.0.1-alpha.11` release tag and
-     verify `Roamux.zip` against the previously trusted public key (`VhHW37r/RYqzm5WITbR9sUN9a8PJjqs3p4Gx0bQ8zz4=`)
-     using `roamux/app/appcast/verify_appcast.py` before extracting and replacing `/Applications/Roamux.app`
-     (note: `Roamux.dmg` is not listed in `appcast.xml` and carries no appcast signature; do not
-     treat an unverified DMG download as an authenticated recovery path unless equivalent signed
-     evidence is published).
+     download `Roamux.zip` and `appcast.xml` from the `v0.0.1-alpha.11` release tag, extract
+     trusted copies of the `v0.0.1-alpha.11` tag's `roamux/app/sparkle-Info.plist` (rotated key)
+     and `roamux/app/sparkle-rotation-signing-key.plist` (previous key
+     `VhHW37r/RYqzm5WITbR9sUN9a8PJjqs3p4Gx0bQ8zz4=`, since post-rotation `main` removes the
+     transition plist), and verify **before** extracting or replacing `/Applications/Roamux.app`:
+     ```sh
+     git show v0.0.1-alpha.11:roamux/app/sparkle-Info.plist > /tmp/alpha11-sparkle-Info.plist
+     git show v0.0.1-alpha.11:roamux/app/sparkle-rotation-signing-key.plist > /tmp/alpha11-transition.plist
+     python3 roamux/app/appcast/verify_appcast.py \
+       --appcast /tmp/appcast.xml \
+       --artifact /tmp/Roamux.zip \
+       --public-key-plist /tmp/alpha11-sparkle-Info.plist \
+       --verify-bundle-plist \
+       --version 0.0.1-alpha.11 \
+       --transition-signing-key-plist /tmp/alpha11-transition.plist
+     ```
+     Proceed to install `Roamux.app` from `/tmp/Roamux.zip` **only** when `verify_appcast.py` exits
+     `0` (confirming both the old-key archive signature and the bundled rotated `SUPublicEDKey` +
+     boolean `SUVerifyUpdateBeforeExtraction`). Note: `Roamux.dmg` is not listed in `appcast.xml`
+     and carries no appcast signature; do not treat an unverified DMG download as an authenticated
+     recovery path unless equivalent signed evidence is published.
    - **Abort on failure:** if either update hop (`alpha.10 → alpha.11` or `alpha.11 → next`) fails,
      stop the rotation immediately; any fix requires bumping `roamux/build/VERSION` and cutting a new
      tag (never a same-version re-cut).

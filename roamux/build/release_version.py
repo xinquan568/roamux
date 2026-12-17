@@ -25,8 +25,11 @@ STAGES = {"alpha": 1, "beta": 2, "rc": 3}
 _VERSION_FILE = pathlib.Path(__file__).resolve().parent / "VERSION"
 _VERSION_KEY = "ROAMUX_VERSION"
 _FINAL_STAGE = 9
+# roam-290 (E8-04): reject leading zeros on numeric components (e.g. 0.0.1-alpha.011) so
+# noncanonical aliases can never collide with a designated release's Sparkle numeric encoding.
+_NUM = r"(?:0|[1-9]\d*)"
 _TAG_RE = re.compile(
-    r"^v?(?P<core>\d+\.\d+\.\d+)(?:-(?P<stage>[a-z]+)\.(?P<n>\d+))?$")
+    rf"^v?(?P<core>{_NUM}\.{_NUM}\.{_NUM})(?:-(?P<stage>[a-z]+)\.(?P<n>{_NUM}))?$")
 
 
 def _parse(tag):

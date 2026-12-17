@@ -350,7 +350,7 @@ jobs:
       # roam-290 (P5-04): preserve partial-secret fail-fast, and fail closed if Apple Developer ID
       # signing secrets are populated — isolated hosted Apple signing is deferred to #90 so
       # untrusted builder-produced Python signing modules never execute inside this job.
-      - name: Resolve signing mode (fail closed on signed until #90)
+      - name: "Resolve signing mode (fail closed on signed until #90)"
         id: mode
         env:
           ROAMUX_DEVELOPER_ID_CERT_P12: ${{ secrets.ROAMUX_DEVELOPER_ID_CERT_P12 }}
@@ -445,11 +445,14 @@ jobs:
             --out "$out_dir/appcast.xml"
           rm -f "$keyfile"
 
-      # roam-286 + roam-290 (P5-02): holds NO signing secrets. Lists releases fail-closed,
-      # refuses if ANY published release exists for TAG (never deletes a published release),
-      # deletes only stale drafts by numeric ID, creates the fresh draft and requires a unique
-      # matching draft ID, downloads staging assets strictly by asset ID from RELEASE_ID, and
-      # validates signature + bundled Info.plist continuity (+ single-transition policy).
+      # roam-286 + roam-290 (P5-02 / E8-01 / E8-08): holds NO signing secrets. Lists paginated
+      # /releases fail-closed (requiring >= 1 valid JSON list and valid record schemas), NEVER
+      # calls DELETE on any release (GitHub DELETE has no atomic draft-only precondition, so
+      # stale drafts from an interrupted cut must be deleted explicitly by the operator before
+      # retrying), refuses any pre-existing published or draft release for TAG, creates the fresh
+      # draft, asserts zero published releases + exactly one draft for TAG, downloads staging
+      # assets strictly by asset ID from RELEASE_ID, and validates signature + bundled Info.plist
+      # continuity (+ single-transition policy).
       - name: Create DRAFT release + staging-validate the DOWNLOADED assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -466,8 +469,10 @@ jobs:
           import json, sys
           tag = sys.argv[1]
           raw = sys.stdin.read().strip()
+          if not raw:
+              print("error empty response"); sys.exit(0)
           dec = json.JSONDecoder()
-          idx, items = 0, []
+          idx, pages, items = 0, 0, []
           try:
               while idx < len(raw):
                   while idx < len(raw) and raw[idx].isspace():
@@ -477,33 +482,35 @@ jobs:
                   obj, idx = dec.raw_decode(raw, idx)
                   if not isinstance(obj, list):
                       print("error non-list response"); sys.exit(0)
+                  pages += 1
                   items.extend(obj)
           except ValueError:
               print("error non-JSON response"); sys.exit(0)
-          published = [r.get("id") for r in items if isinstance(r, dict) and r.get("tag_name") == tag and not r.get("draft")]
-          if published:
-              print("published " + ",".join(str(x) for x in published)); sys.exit(0)
-          drafts = []
+          if pages < 1:
+              print("error no JSON pages"); sys.exit(0)
+          published, drafts = [], []
           for r in items:
-              if isinstance(r, dict) and r.get("tag_name") == tag and r.get("draft") is True:
-                  rid = r.get("id")
-                  if type(rid) is not int:
-                      print("error draft without integer id"); sys.exit(0)
-                  drafts.append(str(rid))
-          print("drafts " + " ".join(drafts))
+              if (not isinstance(r, dict) or type(r.get("id")) is not int
+                      or not isinstance(r.get("draft"), bool)
+                      or (r.get("tag_name") is not None and not isinstance(r.get("tag_name"), str))):
+                  print("error malformed release record"); sys.exit(0)
+              if r.get("tag_name") == tag:
+                  (drafts if r["draft"] else published).append(str(r["id"]))
+          if published:
+              print("published " + ",".join(published)); sys.exit(0)
+          if drafts:
+              print("drafts " + ",".join(drafts)); sys.exit(0)
+          print("clear")
           ' "$TAG")"
           case "$plan" in
+            clear)
+              echo "no prior release or draft for ${TAG}; creating draft" ;;
             published\ *)
-              echo "::error::refusing to delete or overwrite PUBLISHED release(s) ${plan#published } for ${TAG}"
+              echo "::error::refusing to overwrite PUBLISHED release(s) ${plan#published } for ${TAG}"
               exit 1 ;;
             drafts\ *)
-              for draft_id in ${plan#drafts }; do
-                case "${draft_id}" in
-                  ""|*[!0-9]*) echo "::error::unexpected draft release id '${draft_id}'"; exit 1 ;;
-                esac
-                echo "retry: deleting stale draft release ${draft_id} for ${TAG}"
-                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${draft_id}"
-              done ;;
+              echo "::error::stale draft release(s) ${plan#drafts } already exist for ${TAG} — automatic DELETE is disabled because GitHub DELETE has no draft-only precondition (roam-290/E8-01); delete the stale draft(s) manually after confirming they are drafts, then retry"
+              exit 1 ;;
             *)
               echo "::error::could not inspect prior releases for ${TAG}: ${plan#error }"
               exit 1 ;;
@@ -520,8 +527,10 @@ jobs:
           import json, sys
           tag = sys.argv[1]
           raw = sys.stdin.read().strip()
+          if not raw:
+              print("error empty response"); sys.exit(0)
           dec = json.JSONDecoder()
-          idx, items = 0, []
+          idx, pages, items = 0, 0, []
           try:
               while idx < len(raw):
                   while idx < len(raw) and raw[idx].isspace():
@@ -531,11 +540,23 @@ jobs:
                   obj, idx = dec.raw_decode(raw, idx)
                   if not isinstance(obj, list):
                       print("error non-list response"); sys.exit(0)
+                  pages += 1
                   items.extend(obj)
           except ValueError:
               print("error non-JSON response"); sys.exit(0)
-          drafts = [r.get("id") for r in items if isinstance(r, dict) and r.get("tag_name") == tag and r.get("draft") is True]
-          if len(drafts) != 1 or type(drafts[0]) is not int:
+          if pages < 1:
+              print("error no JSON pages"); sys.exit(0)
+          published, drafts = [], []
+          for r in items:
+              if (not isinstance(r, dict) or type(r.get("id")) is not int
+                      or not isinstance(r.get("draft"), bool)
+                      or (r.get("tag_name") is not None and not isinstance(r.get("tag_name"), str))):
+                  print("error malformed release record"); sys.exit(0)
+              if r.get("tag_name") == tag:
+                  (drafts if r["draft"] else published).append(r["id"])
+          if published:
+              print("error published release appeared for tag: " + str(published)); sys.exit(0)
+          if len(drafts) != 1:
               print("error expected exactly 1 draft with integer id, got " + str(drafts)); sys.exit(0)
           print(str(drafts[0]))
           ' "$TAG")"
