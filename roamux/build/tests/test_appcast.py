@@ -10,23 +10,33 @@ import pathlib
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 import xml.etree.ElementTree as ET
+import zipfile
+import zlib
 
 APPCAST = (pathlib.Path(__file__).resolve().parent.parent.parent / "app" /
            "appcast")
+RELEASE_DIR = (pathlib.Path(__file__).resolve().parent.parent.parent / "app" /
+               "release")
 sys.path.insert(0, str(APPCAST))
+sys.path.insert(0, str(RELEASE_DIR))
 import ed25519_ref as ed  # noqa: E402  (pure Ed25519 sign+verify, test only)
 import generate_appcast  # noqa: E402
+import package_roamux  # noqa: E402
 import release_flow  # noqa: E402
 import sign_update_wrapper  # noqa: E402
 import verify_appcast  # noqa: E402
 
 TEST_SEED = bytes.fromhex(
     "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+TEST_SEED_NEW = bytes.fromhex(
+    "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")
 
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 
@@ -312,6 +322,381 @@ class DraftPublishInvariantTest(unittest.TestCase):
 def _verify(data, sig_b64, pub_b64):
     return ed.verify(data, base64.b64decode(sig_b64),
                      base64.b64decode(pub_b64))
+
+
+class VerifyAppcastBundleAndTransitionTest(unittest.TestCase):
+    """roam-290: bundle Info.plist continuity verification and enforced single-transition
+    (0.0.1-alpha.11) Sparkle key rotation policy — pure-Python stdlib, signature-first,
+    zero subprocesses."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = pathlib.Path(tempfile.mkdtemp(prefix="roamux-verify-bundle-"))
+        cls.old_pub = ed.publickey(TEST_SEED)
+        cls.old_pub_b64 = base64.b64encode(cls.old_pub).decode()
+        cls.new_pub = ed.publickey(TEST_SEED_NEW)
+        cls.new_pub_b64 = base64.b64encode(cls.new_pub).decode()
+        cls.old_plist = cls.tmp / "old-sparkle-Info.plist"
+        _write_plist(cls.old_plist, {
+            "SUPublicEDKey": cls.old_pub_b64,
+            "SUVerifyUpdateBeforeExtraction": True,
+        })
+        cls.new_plist = cls.tmp / "new-sparkle-Info.plist"
+        _write_plist(cls.new_plist, {
+            "SUPublicEDKey": cls.new_pub_b64,
+            "SUVerifyUpdateBeforeExtraction": True,
+        })
+        cls.transition_plist = cls.tmp / "transition-signing-key.plist"
+        _write_plist(cls.transition_plist, {
+            "SUPublicEDKey": cls.old_pub_b64,
+            "ROAMUXTransitionVersion": verify_appcast.TRANSITION_VERSION,
+        })
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _sign_artifact(self, artifact_path, seed, pub, name):
+        data = artifact_path.read_bytes()
+        sig_b64 = base64.b64encode(ed.signature(data, seed, pub)).decode()
+        xml = generate_appcast.generate_appcast(
+            version="0.0.1.1.11", short_version="0.0.1-alpha.11",
+            enclosure_url="https://github.com/xinquan568/roamux/releases/download/v0.0.1-alpha.11/Roamux.zip",
+            artifact_bytes=data, ed_signature=sig_b64,
+            pub_date="Thu, 01 Jan 2026 00:00:00 +0000")
+        appcast = self.tmp / name
+        appcast.write_text(xml)
+        return appcast
+
+    def _make_bundle_zip(self, name, plist_bytes, member_name="Roamux.app/Contents/Info.plist",
+                         external_attr=None, extra_members=(), compression=zipfile.ZIP_DEFLATED):
+        zpath = self.tmp / name
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(zpath, "w", compression=compression) as zf:
+                if plist_bytes is not None:
+                    if external_attr is None:
+                        zf.writestr(member_name, plist_bytes)
+                    else:
+                        zi = zipfile.ZipInfo(member_name)
+                        zi.compress_type = compression
+                        zi.external_attr = external_attr
+                        zf.writestr(zi, plist_bytes)
+                for mname, mbytes, mattr in extra_members:
+                    if mattr is None:
+                        zf.writestr(mname, mbytes)
+                    else:
+                        zi = zipfile.ZipInfo(mname)
+                        zi.compress_type = compression
+                        zi.external_attr = mattr
+                        zf.writestr(zi, mbytes)
+        return zpath
+
+    def _make_forged_size_bomb_zip(self, name, valid_plist_bytes):
+        """roam-290 (E8-02): build a ZIP whose deflate stream decompresses to >1 MiB
+        (valid_plist_bytes + trailing padding), while central/local headers forge file_size and CRC
+        to describe ONLY the valid plist prefix — defeating ZipExtFile.read(limit) truncation."""
+        bomb_payload = valid_plist_bytes + (b" " * (verify_appcast.MAX_BUNDLE_PLIST_BYTES + 4096))
+        zpath = self._make_bundle_zip(name, bomb_payload, compression=zipfile.ZIP_DEFLATED)
+        raw = bytearray(zpath.read_bytes())
+        real_crc = zlib.crc32(bomb_payload) & 0xFFFFFFFF
+        real_usize = len(bomb_payload)
+        fake_crc = zlib.crc32(valid_plist_bytes) & 0xFFFFFFFF
+        fake_usize = len(valid_plist_bytes)
+        # Patch both local header (offset 14: crc, 22: usize) and central dir entry.
+        self.assertEqual(raw[0:4], b"PK\x03\x04")
+        struct.pack_into("<I", raw, 14, fake_crc)
+        struct.pack_into("<I", raw, 22, fake_usize)
+        cd = raw.index(b"PK\x01\x02")
+        self.assertEqual(struct.unpack_from("<I", raw, cd + 16)[0], real_crc)
+        self.assertEqual(struct.unpack_from("<I", raw, cd + 24)[0], real_usize)
+        struct.pack_into("<I", raw, cd + 16, fake_crc)
+        struct.pack_into("<I", raw, cd + 24, fake_usize)
+        zpath.write_bytes(bytes(raw))
+        return zpath
+
+    def _make_nul_filename_zip(self, name, plist_bytes):
+        """roam-290 (E8-03): construct a ZIP whose raw member filename contains an embedded NUL
+        ('Roamux.app/Contents/Info.plist\\x00.evil'), which Python's ZipInfo truncates at NUL."""
+        placeholder = "Roamux.app/Contents/Info.plistXevil"
+        zpath = self._make_bundle_zip(name, plist_bytes, member_name=placeholder)
+        raw = zpath.read_bytes().replace(placeholder.encode("ascii"),
+                                         b"Roamux.app/Contents/Info.plist\x00evil")
+        zpath.write_bytes(raw)
+        return zpath
+
+    def _plist_bytes(self, entries, fmt=plistlib.FMT_XML):
+        return plistlib.dumps(entries, fmt=fmt)
+
+    def _refused(self, **kwargs):
+        with self.assertRaises(verify_appcast.StagingValidationError) as cm:
+            verify_appcast.verify_enclosure(**kwargs)
+        return str(cm.exception)
+
+    def test_normal_bundle_plist_passes_xml_binary_and_absent_mode(self):
+        for label, fmt, attr in (
+            ("xml_absent_mode", plistlib.FMT_XML, None),
+            ("binary_reg_mode", plistlib.FMT_BINARY, (0o100644 << 16)),
+        ):
+            with self.subTest(label=label):
+                pb = self._plist_bytes({
+                    "SUPublicEDKey": self.new_pub_b64,
+                    "SUVerifyUpdateBeforeExtraction": True,
+                }, fmt=fmt)
+                zp = self._make_bundle_zip(f"ok-{label}.zip", pb, external_attr=attr)
+                ac = self._sign_artifact(zp, TEST_SEED_NEW, self.new_pub, f"ok-{label}.xml")
+                size = verify_appcast.verify_enclosure(
+                    ac, zp, self.new_plist, verify_bundle_plist=True, version="0.0.1")
+                self.assertEqual(size, zp.stat().st_size)
+
+    def test_invalid_signature_fails_before_opening_zip(self):
+        corrupt = self.tmp / "not-a-zip.zip"
+        corrupt.write_bytes(b"THIS IS NOT A ZIP ARCHIVE AT ALL")
+        # Sign different bytes so length matches but signature is invalid.
+        ac = self._sign_artifact(corrupt, TEST_SEED, self.old_pub, "bad-sig-not-zip.xml")
+        msg = self._refused(
+            appcast_path=ac, artifact_path=corrupt, plist_path=self.new_plist,
+            verify_bundle_plist=True, version="0.0.1")
+        self.assertIn("does not verify", msg)
+        self.assertNotIn("ZIP", msg)
+
+    def test_bundle_plist_failure_matrix(self):
+        good_plist = self._plist_bytes({
+            "SUPublicEDKey": self.new_pub_b64,
+            "SUVerifyUpdateBeforeExtraction": True,
+        })
+        not_zip = self.tmp / "signed-not-zip.zip"
+        not_zip.write_bytes(b"not a zip file")
+        oversized = b"<plist>" + (b"A" * (verify_appcast.MAX_BUNDLE_PLIST_BYTES + 16)) + b"</plist>"
+        cases = [
+            ("malformed_zip", not_zip, "valid ZIP"),
+            ("missing_plist", self._make_bundle_zip("no-plist.zip", None,
+             extra_members=[("Roamux.app/Contents/MacOS/Roamux", b"bin", None)]), "Info.plist"),
+            ("duplicate_plist", self._make_bundle_zip("dup-plist.zip", good_plist,
+             extra_members=[("Roamux.app/Contents/Info.plist", good_plist, None)]), "duplicate"),
+            ("dot_slash_alias", self._make_bundle_zip("dotslash.zip", good_plist,
+             member_name="./Roamux.app/Contents/Info.plist"), "Info.plist"),
+            ("leading_slash_alias", self._make_bundle_zip("slash.zip", good_plist,
+             member_name="/Roamux.app/Contents/Info.plist"), "Info.plist"),
+            ("case_alias", self._make_bundle_zip("casealias.zip", good_plist,
+             member_name="Roamux.app/Contents/info.plist"), "Info.plist"),
+            ("symlink_plist", self._make_bundle_zip("sym.zip", b"/etc/passwd",
+             external_attr=(0o120777 << 16)), "regular file"),
+            ("oversized_decompressed", self._make_bundle_zip("big.zip", oversized), "exceeds"),
+            ("forged_size_bomb", self._make_forged_size_bomb_zip("forged-bomb.zip", good_plist), "exceeds"),
+            ("unsupported_bzip2", self._make_bundle_zip("bzip2.zip", good_plist,
+             compression=zipfile.ZIP_BZIP2), "compression method"),
+            ("nul_in_filename", self._make_nul_filename_zip("nul-name.zip", good_plist), "NUL"),
+            ("symlinked_contents_ancestor", self._make_bundle_zip("sym-ancestor.zip", good_plist,
+             extra_members=[("Roamux.app/Contents", b"/tmp/evil", (0o120777 << 16))]), "ancestor"),
+            ("symlinked_app_ancestor", self._make_bundle_zip("sym-app.zip", good_plist,
+             extra_members=[("Roamux.app", b"/tmp/evil", (0o120777 << 16))]), "ancestor"),
+            ("non_dict_root", self._make_bundle_zip("list-root.zip",
+             plistlib.dumps(["not", "a", "dict"])), "dictionary"),
+            ("corrupt_plist_bytes", self._make_bundle_zip("corrupt-plist.zip", b"<<<not plist>>>"), "parse"),
+            ("mismatched_key", self._make_bundle_zip("wrong-key.zip", self._plist_bytes({
+                "SUPublicEDKey": self.old_pub_b64, "SUVerifyUpdateBeforeExtraction": True})), "match"),
+            ("missing_verify_before_extract", self._make_bundle_zip("no-vbe.zip", self._plist_bytes({
+                "SUPublicEDKey": self.new_pub_b64})), "SUVerifyUpdateBeforeExtraction"),
+            ("false_verify_before_extract", self._make_bundle_zip("false-vbe.zip", self._plist_bytes({
+                "SUPublicEDKey": self.new_pub_b64, "SUVerifyUpdateBeforeExtraction": False})),
+             "SUVerifyUpdateBeforeExtraction"),
+            ("string_yes_verify_before_extract", self._make_bundle_zip("yes-vbe.zip", self._plist_bytes({
+                "SUPublicEDKey": self.new_pub_b64, "SUVerifyUpdateBeforeExtraction": "YES"})),
+             "SUVerifyUpdateBeforeExtraction"),
+        ]
+        for name, zp, needle in cases:
+            with self.subTest(case=name):
+                ac = self._sign_artifact(zp, TEST_SEED_NEW, self.new_pub, f"mat-{name}.xml")
+                msg = self._refused(
+                    appcast_path=ac, artifact_path=zp, plist_path=self.new_plist,
+                    verify_bundle_plist=True, version="0.0.1")
+                self.assertIn(needle, msg, f"{name}: got {msg!r}")
+
+    @unittest.skipUnless(sys.platform == "darwin", "package_zip uses macOS ditto")
+    def test_macos_ditto_package_zip_integration(self):
+        for fmt_name, fmt in (("xml", plistlib.FMT_XML), ("binary", plistlib.FMT_BINARY)):
+            with self.subTest(fmt=fmt_name):
+                stage = pathlib.Path(tempfile.mkdtemp(prefix=f"roamux-ditto-{fmt_name}-"))
+                self.addCleanup(shutil.rmtree, stage, ignore_errors=True)
+                app = stage / "Roamux.app"
+                fw_ver = app / "Contents" / "Frameworks" / "Sparkle.framework" / "Versions" / "B"
+                fw_ver.mkdir(parents=True)
+                (fw_ver / "Sparkle").write_bytes(b"fake-macho")
+                fw = app / "Contents" / "Frameworks" / "Sparkle.framework"
+                (fw / "Versions" / "Current").symlink_to("B")
+                (fw / "Sparkle").symlink_to("Versions/Current/Sparkle")
+                (app / "Contents" / "Resources").mkdir(parents=True)
+                utf8_file = app / "Contents" / "Resources" / "café.txt"
+                utf8_file.write_text("roamux")
+                # Attach an extended attribute so ditto --sequesterRsrc writes __MACOSX metadata.
+                subprocess.run(["xattr", "-w", "com.roamux.test", "1", str(utf8_file)], check=True)
+                info_plist = app / "Contents" / "Info.plist"
+                with open(info_plist, "wb") as f:
+                    plistlib.dump({
+                        "CFBundleName": "Roamux",
+                        "SUPublicEDKey": self.new_pub_b64,
+                        "SUVerifyUpdateBeforeExtraction": True,
+                    }, f, fmt=fmt)
+                out_zip = stage / "Roamux.zip"
+                package_roamux.package_zip(app, out_zip)
+                ac = self._sign_artifact(out_zip, TEST_SEED_NEW, self.new_pub, f"ditto-{fmt_name}.xml")
+                verify_appcast.verify_enclosure(
+                    ac, out_zip, self.new_plist, verify_bundle_plist=True, version="0.0.1")
+                r = subprocess.run(
+                    [sys.executable, str(VERIFY_CLI), "--appcast", str(ac), "--artifact", str(out_zip),
+                     "--public-key-plist", str(self.new_plist), "--verify-bundle-plist",
+                     "--version", "0.0.1"],
+                    capture_output=True, text=True, timeout=60)
+                self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+
+    def test_transition_release_valid_old_sig_new_bundle_passes(self):
+        pb = self._plist_bytes({
+            "SUPublicEDKey": self.new_pub_b64,
+            "SUVerifyUpdateBeforeExtraction": True,
+        })
+        zp = self._make_bundle_zip("trans-ok.zip", pb)
+        ac = self._sign_artifact(zp, TEST_SEED, self.old_pub, "trans-ok.xml")
+        size = verify_appcast.verify_enclosure(
+            ac, zp, self.new_plist, verify_bundle_plist=True,
+            transition_signing_key_plist=self.transition_plist,
+            version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertEqual(size, zp.stat().st_size)
+
+    def test_transition_policy_enforcement_matrix(self):
+        new_bundle_zip = self._make_bundle_zip("t-new-bundle.zip", self._plist_bytes({
+            "SUPublicEDKey": self.new_pub_b64, "SUVerifyUpdateBeforeExtraction": True}))
+        old_bundle_zip = self._make_bundle_zip("t-old-bundle.zip", self._plist_bytes({
+            "SUPublicEDKey": self.old_pub_b64, "SUVerifyUpdateBeforeExtraction": True}))
+        ac_old_sig_new_bundle = self._sign_artifact(new_bundle_zip, TEST_SEED, self.old_pub, "t-old-sig-new.xml")
+        ac_new_sig_new_bundle = self._sign_artifact(new_bundle_zip, TEST_SEED_NEW, self.new_pub, "t-new-sig-new.xml")
+        ac_old_sig_old_bundle = self._sign_artifact(old_bundle_zip, TEST_SEED, self.old_pub, "t-old-sig-old.xml")
+
+        # 1) alpha.11 without transition plist -> refused (blocks unrotated & premature swap).
+        msg = self._refused(
+            appcast_path=ac_new_sig_new_bundle, artifact_path=new_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=True, version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("requires", msg)
+
+        # 2) alpha.11 with transition plist but verify_bundle_plist=False -> refused.
+        msg = self._refused(
+            appcast_path=ac_old_sig_new_bundle, artifact_path=new_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=False, transition_signing_key_plist=self.transition_plist,
+            version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("verify-bundle-plist", msg)
+
+        # 3) Non-transition version (0.0.1) with transition plist whose version was bumped -> refused (replay!).
+        replayed = self.tmp / "replayed-transition.plist"
+        _write_plist(replayed, {"SUPublicEDKey": self.old_pub_b64, "ROAMUXTransitionVersion": "0.0.1"})
+        msg = self._refused(
+            appcast_path=ac_old_sig_new_bundle, artifact_path=new_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=True, transition_signing_key_plist=replayed, version="0.0.1",
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("forbidden", msg)
+
+        # 4) Transition plist passed without --version -> refused.
+        msg = self._refused(
+            appcast_path=ac_old_sig_new_bundle, artifact_path=new_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=True, transition_signing_key_plist=self.transition_plist,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("--version", msg)
+
+        # 5) Missing transition plist file -> refused.
+        msg = self._refused(
+            appcast_path=ac_old_sig_new_bundle, artifact_path=new_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=True, transition_signing_key_plist=self.tmp / "missing.plist",
+            version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("missing", msg)
+
+        # 6) Stale ROAMUXTransitionVersion inside transition plist -> refused.
+        wrong_ver = self.tmp / "wrong-ver-transition.plist"
+        _write_plist(wrong_ver, {"SUPublicEDKey": self.old_pub_b64, "ROAMUXTransitionVersion": "0.0.1-alpha.10"})
+        msg = self._refused(
+            appcast_path=ac_old_sig_new_bundle, artifact_path=new_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=True, transition_signing_key_plist=wrong_ver,
+            version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("ROAMUXTransitionVersion", msg)
+
+        # 7) Transition signing key != pinned previous key -> refused.
+        wrong_prev = self.tmp / "wrong-prev.plist"
+        _write_plist(wrong_prev, {
+            "SUPublicEDKey": self.new_pub_b64,
+            "ROAMUXTransitionVersion": verify_appcast.TRANSITION_VERSION,
+        })
+        msg = self._refused(
+            appcast_path=ac_old_sig_new_bundle, artifact_path=new_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=True, transition_signing_key_plist=wrong_prev,
+            version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("previous", msg)
+
+        # 8) Equivalent Base64 encoding of identical old key bytes in new plist -> refused (decoded-byte compare).
+        # Insert a non-canonical base64 textual equivalent (same 32 decoded bytes, different non-zero padding bits).
+        # Standard base64 for 32 bytes ends with '=' (43 chars + '='); flipping the unused 4 low bits of char 42
+        # yields a distinct string that strict base64.b64decode still decodes to the exact same 32 bytes.
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        idx = alphabet.index(self.old_pub_b64[42])
+        alt_char = alphabet[idx ^ 1]
+        alias_old_b64 = self.old_pub_b64[:42] + alt_char + "="
+        self.assertNotEqual(alias_old_b64, self.old_pub_b64)
+        self.assertEqual(base64.b64decode(alias_old_b64, validate=True), self.old_pub)
+        alias_plist = self.tmp / "alias-old.plist"
+        _write_plist(alias_plist, {"SUPublicEDKey": alias_old_b64, "SUVerifyUpdateBeforeExtraction": True})
+        msg = self._refused(
+            appcast_path=ac_old_sig_old_bundle, artifact_path=old_bundle_zip, plist_path=alias_plist,
+            verify_bundle_plist=True, transition_signing_key_plist=self.transition_plist,
+            version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("differ", msg)
+
+        # 9) Archive signed by NEW key instead of OLD key during transition -> refused.
+        msg = self._refused(
+            appcast_path=ac_new_sig_new_bundle, artifact_path=new_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=True, transition_signing_key_plist=self.transition_plist,
+            version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("does not verify", msg)
+
+        # 10) Archive signed by OLD key, but shipped bundle still carries OLD key -> refused.
+        msg = self._refused(
+            appcast_path=ac_old_sig_old_bundle, artifact_path=old_bundle_zip, plist_path=self.new_plist,
+            verify_bundle_plist=True, transition_signing_key_plist=self.transition_plist,
+            version=verify_appcast.TRANSITION_VERSION,
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("match", msg)
+
+        # 11) Noncanonical version alias (0.0.1-alpha.011) -> refused (cannot bypass rotation policy, E8-04).
+        msg = self._refused(
+            appcast_path=ac_old_sig_old_bundle, artifact_path=old_bundle_zip, plist_path=self.old_plist,
+            verify_bundle_plist=True, version="0.0.1-alpha.011",
+            expected_previous_public_key_b64=self.old_pub_b64)
+        self.assertIn("noncanonical", msg)
+
+    def test_cli_enforces_transition_policy(self):
+        pb = self._plist_bytes({"SUPublicEDKey": self.new_pub_b64, "SUVerifyUpdateBeforeExtraction": True})
+        zp = self._make_bundle_zip("cli-pol.zip", pb)
+        ac = self._sign_artifact(zp, TEST_SEED_NEW, self.new_pub, "cli-pol.xml")
+        # alpha.11 without --transition-signing-key-plist fails closed via CLI.
+        r = subprocess.run(
+            [sys.executable, str(VERIFY_CLI), "--appcast", str(ac), "--artifact", str(zp),
+             "--public-key-plist", str(self.new_plist), "--verify-bundle-plist",
+             "--version", verify_appcast.TRANSITION_VERSION],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("::error::", r.stderr)
+        # 0.0.1 with --transition-signing-key-plist fails closed via CLI.
+        r = subprocess.run(
+            [sys.executable, str(VERIFY_CLI), "--appcast", str(ac), "--artifact", str(zp),
+             "--public-key-plist", str(self.new_plist), "--verify-bundle-plist",
+             "--version", "0.0.1", "--transition-signing-key-plist", str(self.transition_plist)],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("::error::", r.stderr)
 
 
 if __name__ == "__main__":

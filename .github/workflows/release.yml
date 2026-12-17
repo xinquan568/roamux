@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-# Roamux release pipeline (roam-33 / §12.6 tier-3). Secrets live ONLY in the
-# protected `release` Environment (gated to protected refs + v* tags). Builds
-# universal2, resolves the signing mode (all Apple secrets -> signed; none ->
-# deliberate unsigned personal-alpha; partial -> fail-fast), signs inside-out
-# (Chromium helpers -> Sparkle framework+XPC same Team ID -> outer app last),
-# notarizes + staples, and packages .dmg/.zip. Appcast/sign_update/publish is
-# roam-34 (I-6.3). The universal2 build runs only on the provisioned
-# self-hosted release builder; without it the job fails LOUDLY (no silent
-# skip into a broken sign step). Machine paths (the Chromium checkout,
-# depot_tools) resolve from the runner machine-env file contract
-# (~/roamux-runner/.env, roam-108) — never from the workspace.
+# Roamux release pipeline (roam-33 / §12.6 tier-3; signing isolation roam-290 / grill C1 steps 6-7).
+# Two isolated jobs:
+#   1. `build` (self-hosted builder, contents: read, NO `environment:`, NO secrets):
+#      validates the ref, machine env (~/.env strict data parser), AC power, tag==VERSION, and
+#      same-version re-cut gate; reconciles/rebrands/compiles universal2 Roamux.app; runs icon and
+#      rpath gates; packages unsigned Roamux.zip + Roamux.dmg; uploads them as the intermediate
+#      artifact `roamux-macos-universal2-unsigned`; always restores the canonical overlay symlink.
+#   2. `sign-and-publish` (hosted macos-26, `needs: build`, `environment: release`,
+#      contents: write, serialized via `roamux-release-publish`): the SOLE job that holds
+#      `environment: release` and any signing secrets. Fails closed on Apple signed mode until #90
+#      (untrusted builder-produced Chromium Packaging/ Python never crosses the trust boundary),
+#      downloads and validates the exact unsigned handoff pair in $RUNNER_TEMP, vendors Sparkle
+#      (R16 SHA-256 verified), signs updates with SPARKLE_ED_PRIVATE_KEY (sole step, umask 077),
+#      generates appcast.xml into a fresh trusted output dir, creates a draft (refusing any
+#      published release, cleaning stale drafts by numeric ID), downloads staging assets by exact
+#      asset ID, runs public-key-only staging validation (including bundle Info.plist continuity
+#      and the enforced 0.0.1-alpha.11 key-rotation policy), publishes with conditional make_latest,
+#      and uploads final `roamux-macos-universal2`.
 name: release
 on:
   push:
@@ -17,11 +24,12 @@ on:
       - "v*"
   workflow_dispatch:
 permissions:
-  contents: write  # roam-34: gh release create/edit/upload
+  contents: read
 jobs:
-  build-sign-package:
+  build:
     runs-on: [self-hosted, macos, chromium-builder]
-    environment: release
+    permissions:
+      contents: read
     # roam-110: GitHub's silent default job timeout is 6h even on self-hosted runners; a cold
     # universal2 build exceeds it (run 29195822447 was service-cancelled at exactly 6h00m).
     timeout-minutes: 1440
@@ -52,11 +60,10 @@ jobs:
             echo "::error::machine-env contract unsatisfied: ${env_file} not found (docs/ci/self-hosted-runner.md)"; exit 1
           fi
           # roam-286 (grill C1 step 4): the machine-env file is DATA, never sourced — sourcing ran an
-          # operator dotfile as shell inside the secrets-bearing job. Accept only KEY=value lines (a
-          # POSIX name; a value from a safe charset — absolute paths, no whitespace, quotes,
-          # expansions or commands), blank lines and # comments; anything else fails the job naming
-          # the line. Only the three contract keys are exported; other well-formed keys are ignored
-          # (the actions-runner reads the same file as its own env file, so it may carry more).
+          # operator dotfile as shell. Accept only KEY=value lines (a POSIX name; a value from a safe
+          # charset — absolute paths, no whitespace, quotes, expansions or commands), blank lines and
+          # # comments; anything else fails the job naming the line. Only the three contract keys are
+          # exported; other well-formed keys are ignored (the actions-runner reads the same file).
           pat='^([A-Z][A-Z0-9_]*)=([A-Za-z0-9_./:@+-]*)$'
           lineno=0
           while IFS= read -r line || [ -n "$line" ]; do
@@ -101,29 +108,19 @@ jobs:
       # the likeliest of the three self-hosted jobs to be killed by idle sleep (~1 min on battery)
       # and reported as a failure with NO failing step. The long commands below are additionally
       # wrapped in `caffeinate`, which covers being unplugged mid-run — a case no start-time check
-      # can see. Placed with the other instant fail-fast gates, before Sparkle/signing/build.
+      # can see. Placed FIRST after checkout, before Sparkle/build.
       - name: Require AC power (roam-258)
         run: bash roamux/build/ci/require_ac_power.sh
 
       # roam-156: fail before any build work if the tag disagrees with the checked-in
       # marketing version. roamux/build/VERSION is the source of truth (it is compiled
-      # in and rides the appcast); the tag must name the same version, or the release
-      # would ship a binary whose About page and update dialog contradict each other.
-      # Deliberately among the first steps after checkout (alongside roam-258's power
-      # gate) — everything below (Sparkle, signing, the universal2 build) is expensive
-      # and pointless if this fails.
+      # in and rides the appcast); the tag must name the same version.
       - name: Assert tag matches roamux/build/VERSION
         run: python3 roamux/build/release_version.py --check-tag "${GITHUB_REF_NAME}"
 
-      # roam-285 (grill H4): a PUBLISHED version is immutable. CFBundleVersion is a pure function
-      # of the tag, so re-cutting an already-published tag (a workflow_dispatch on it, or a
-      # force-moved tag if the release-tags ruleset were ever disabled) would re-stamp the SAME
-      # version onto a different binary — Sparkle only offers strictly greater versions, so every
-      # user already on the first build would be stranded on it. The recovery is always a new
-      # VERSION + a new tag. Decided here, before Sparkle/build/any release object, so a refused
-      # re-cut costs seconds. GET /releases/tags/{tag} returns published releases only (a draft left
-      # by an interrupted cut does not block the retry). Absence is decided ONLY by GitHub's error
-      # body carrying status "404"; every other lookup failure fails closed.
+      # roam-285 (grill H4): a PUBLISHED version is immutable. Fast-fail here before Sparkle
+      # vendoring and the hours-long universal2 compile; repeated in sign-and-publish after
+      # deployment approval inside roamux-release-publish.
       - name: Refuse a same-version re-cut (roam-285)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,41 +167,15 @@ jobs:
       - name: Vendor Sparkle (pinned + hash-verified)
         run: python3 roamux/build/fetch_sparkle.py
 
-      - name: Resolve signing mode
-        id: mode
-        env:
-          ROAMUX_DEVELOPER_ID_CERT_P12: ${{ secrets.ROAMUX_DEVELOPER_ID_CERT_P12 }}
-          ROAMUX_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.ROAMUX_DEVELOPER_ID_CERT_PASSWORD }}
-          ROAMUX_NOTARY_KEY_ID: ${{ secrets.ROAMUX_NOTARY_KEY_ID }}
-          ROAMUX_NOTARY_ISSUER_ID: ${{ secrets.ROAMUX_NOTARY_ISSUER_ID }}
-          ROAMUX_NOTARY_PRIVATE_KEY: ${{ secrets.ROAMUX_NOTARY_PRIVATE_KEY }}
-        run: |
-          # Preserve the gate's non-zero exit (partial secrets -> fail-fast);
-          # a bare $() in an echo would mask it.
-          MODE="$(python3 roamux/app/release/signing_mode.py)"
-          echo "signing mode: ${MODE}"
-          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
-
       - name: Build universal2 Roamux.app
         run: |
           set -euo pipefail
           symlink="${CHROMIUM_SRC}/roamux"
           ln -sfn "$(pwd)/roamux" "$symlink"
-          # roam-175: reconcile the shared base before the runhook — the stack simulator
-          # matches only prefixes of THIS tag's stack, so a base left at a superseded
-          # stack (or carrying a prior release's rebrand mutations) would fail — or
-          # silently contaminate — the tag-time build. Since roam-341 the runhook's
-          # --reconcile mode performs that reconcile itself (git read-tree --reset -u to
-          # "HEAD + the stack", clean -fd -e /roamux, index back to HEAD — same discipline
-          # as tier2_job.sh: no -x, -e /roamux, single -f) and leaves byte-identical
-          # patched files untouched, so the warm out dirs are not re-invalidated wholesale.
+          # roam-175 / roam-341: reconcile the shared base through the runhook's --reconcile mode.
           python3 "${CHROMIUM_SRC}/roamux/build/apply_patches.py" --chromium-src "${CHROMIUM_SRC}" --reconcile
-          # roam-132: rebrand user-visible "Chromium" -> "Roamux" across the GRIT string
-          # sources + locale xtb (governed channel §12.2, like apply_patches) — AFTER the
-          # patches and BEFORE the grit/resource compile (autoninja below) so the compiled
-          # .pak strings carry the product name. Then the post-substitution validation gate:
-          # a representative product string rebranded, legal/attribution intact, and the
-          # channel idempotent (--check clean). Fail the release otherwise.
+          # roam-132: rebrand user-visible "Chromium" -> "Roamux" across GRIT string sources +
+          # locale xtb AFTER patches and BEFORE grit/resource compile, then run validation gates.
           python3 "${CHROMIUM_SRC}/roamux/build/rebrand_strings.py" --chromium-src "${CHROMIUM_SRC}"
           rebrand_grd="${CHROMIUM_SRC}/chrome/app/chromium_strings.grd"
           grep -q "Roamux" "$rebrand_grd" \
@@ -213,45 +184,30 @@ jobs:
             || { echo "::error::rebrand gate: legal attribution 'The Chromium Authors' was lost"; exit 1; }
           python3 "${CHROMIUM_SRC}/roamux/build/rebrand_strings.py" --chromium-src "${CHROMIUM_SRC}" --check \
             || { echo "::error::rebrand gate: --check still reports un-rebranded user-visible strings"; exit 1; }
-          # roam-284: the locale verifier — no brand token may survive glued to a CJK code
-          # point in the compiled translations of the CJK locales (the agglutinated shape the
-          # channel's old \b boundaries missed; protected forms like ChromiumOS are exempt).
+          # roam-284: CJK locale verifier — no brand token glued to a CJK code point.
           python3 "${CHROMIUM_SRC}/roamux/build/rebrand_strings.py" --chromium-src "${CHROMIUM_SRC}" --check --verify-locales ko,zh-CN,ja,zh-TW,zh-HK \
             || { echo "::error::rebrand gate: a CJK-adjacent 'Chromium' survived in locale translations (roam-284)"; exit 1; }
-          # roam-114: pass args via import() — NEVER newline-flatten the args file (its first
-          # '#' would comment out every arg on the single flattened line). The overlay symlink
-          # above makes //roamux/... resolve inside the checkout.
+          # roam-114: pass args via import() — NEVER newline-flatten the args file.
           for cpu in arm64 x64; do
             ( cd "${CHROMIUM_SRC}" && gn gen "out/Release-${cpu}" --args="import(\"//roamux/build/args/release.gn\") target_cpu=\"${cpu}\"" )
             # Canary BEFORE the hours-long compile: the imported args must have taken effect.
             ( cd "${CHROMIUM_SRC}" && gn args "out/Release-${cpu}" --list=is_official_build --short ) | grep -qx 'is_official_build = true' \
               || { echo "::error::GN args not applied in slice ${cpu} (is_official_build != true)"; exit 1; }
-            # roam-97: also build the mac signing package (chrome/installer/mac:copy_signing)
-            # so <out>/Chromium Packaging/signing/ (with the GN-generated build_props_config.py
-            # that config_factory.get_class needs) exists for sign_roamux — the source tree
-            # never has it. It is arch-independent; building it per slice is harmless.
-            # roam-258: hold a power assertion across the hours-long slice build — idle sleep
-            # would otherwise kill the job with no failing step. caffeinate propagates the
-            # child's status, so the fail-fast checks below are unaffected.
-            caffeinate -sim autoninja -C "${CHROMIUM_SRC}/out/Release-${cpu}" chrome "chrome/installer/mac:copy_signing"
+            # roam-258: hold a power assertion across the hours-long slice build.
+            caffeinate -sim autoninja -C "${CHROMIUM_SRC}/out/Release-${cpu}" chrome
             want="${cpu}"; [ "${want}" = "x64" ] && want="x86_64"
             slice_archs="$(lipo -archs "${CHROMIUM_SRC}/out/Release-${cpu}/Chromium.app/Contents/MacOS/Chromium")"
             [ "${slice_archs}" = "${want}" ] \
               || { echo "::error::slice ${cpu} built archs '${slice_archs}', expected '${want}' — args/toolchain rot"; exit 1; }
           done
-          # roam-112: the universalizer os.mkdir()s its output bundle and needs the PARENT to
-          # exist (a fresh builder has no out/Release); a stale Chromium.app from an interrupted
-          # prior run would also make that mkdir fail, so clear it (rename_bundle already
-          # self-heals a stale Roamux.app).
+          # roam-112: universalizer os.mkdir()s its output bundle and needs the PARENT to exist.
           mkdir -p "${CHROMIUM_SRC}/out/Release"
           rm -rf "${CHROMIUM_SRC}/out/Release/Chromium.app"
           caffeinate -sim python3 "${CHROMIUM_SRC}/chrome/installer/mac/universalizer.py" \
             "${CHROMIUM_SRC}/out/Release-arm64/Chromium.app" \
             "${CHROMIUM_SRC}/out/Release-x64/Chromium.app" \
             "${CHROMIUM_SRC}/out/Release/Chromium.app"
-          # roam-141: Sparkle only orders NUMERIC versions, so stamp the numeric
-          # encoding as CFBundleVersion (the value Sparkle compares); the human
-          # string rides the appcast's shortVersionString.
+          # roam-141: Sparkle only orders NUMERIC versions, so stamp the numeric CFBundleVersion.
           bundle_ver="$(python3 roamux/build/release_version.py --tag "${GITHUB_REF_NAME}" --field bundle)"
           python3 roamux/app/release/rename_bundle.py --app "${CHROMIUM_SRC}/out/Release/Chromium.app" --bundle-version "${bundle_ver}"
           app="${CHROMIUM_SRC}/out/Release/Roamux.app"
@@ -264,18 +220,138 @@ jobs:
           echo "ROAMUX_APP=${app}" >> "$GITHUB_ENV"
 
       # roam-103: the final universal, renamed bundle must carry the bold-X icon payloads on both
-      # channels (app.icns + Assets.car) BEFORE it is signed and packaged.
+      # channels (app.icns + Assets.car) BEFORE it is packaged.
       - name: Icon gate — final universal Roamux.app carries the bold-X payloads
         run: python3 roamux/build/check_app_icon.py --app "${ROAMUX_APP}" --repo "$(pwd)/roamux"
 
-      # roam-121: the stub dlopen()s the framework at first launch; every @rpath dependency
-      # of the framework (Sparkle) must resolve via its own LC_RPATHs to a file inside the
-      # bundle — gate it here in seconds, never on a user's Mac.
+      # roam-121: every @rpath dependency of the framework (Sparkle) must resolve inside the bundle.
       - name: Framework rpath gate — @rpath deps resolve inside the bundle
         run: python3 roamux/build/check_framework_rpath.py --app "${ROAMUX_APP}"
 
-      - name: Set up keychain + sign + promote (signed mode; notarize/staple deferred to #90)
-        if: steps.mode.outputs.mode == 'signed'
+      # roam-290: the build job holds no signing credentials and always produces unsigned outputs.
+      - name: Log unsigned artifact state
+        run: python3 roamux/app/release/sign_roamux.py --mode unsigned --app "${ROAMUX_APP}"
+
+      - name: Package unsigned .dmg / .zip
+        run: |
+          python3 roamux/app/release/package_roamux.py \
+            --app "${ROAMUX_APP}" \
+            --zip "${CHROMIUM_SRC}/out/Release/Roamux.zip" \
+            --dmg "${CHROMIUM_SRC}/out/Release/Roamux.dmg"
+
+      # roam-290: distinct intermediate artifact name (actions/upload-artifact@v4 forbids reusing
+      # the same name across jobs). 7-day retention matches the operator approval window in
+      # docs/release.md; never upload builder-produced executable signing code.
+      - name: Upload unsigned build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: roamux-macos-universal2-unsigned
+          path: |
+            ${{ env.CHROMIUM_SRC }}/out/Release/Roamux.dmg
+            ${{ env.CHROMIUM_SRC }}/out/Release/Roamux.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      # roam-279 (grill H6): LAST step of `build` on purpose — always restore the shared base's
+      # canonical overlay symlink regardless of build success or failure.
+      - name: Restore canonical overlay symlink
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -z "${CHROMIUM_SRC:-}" ] || [ -z "${CANONICAL_OVERLAY:-}" ]; then
+            echo "::notice::overlay restore skipped: the machine env never resolved, so the symlink was never flipped"
+            exit 0
+          fi
+          link="${CHROMIUM_SRC}/roamux"
+          if [ -e "${link}" ] && [ ! -L "${link}" ]; then
+            echo "::error::${link} is a real directory, not the overlay symlink — refusing to link into it (ln -sfn would create ${link}/roamux and report success); repair the base checkout by hand"
+            exit 1
+          fi
+          ln -sfn "${CANONICAL_OVERLAY}" "${link}"
+          actual="$(readlink "${link}" || true)"
+          if [ "${actual}" != "${CANONICAL_OVERLAY}" ]; then
+            echo "::error::overlay symlink restore failed: ${link} -> ${actual:-<none>} (expected ${CANONICAL_OVERLAY})"
+            exit 1
+          fi
+          echo "overlay symlink restored to ${CANONICAL_OVERLAY}"
+
+  sign-and-publish:
+    runs-on: macos-26
+    needs: build
+    environment: release
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    # roam-290 (P5-02): serialize release publication independently of the shared-base group so
+    # overlapping sign-and-publish runs cannot race on stale-draft cleanup, GET /releases/latest,
+    # or PATCH make_latest.
+    concurrency:
+      group: roamux-release-publish
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Assert protected ref
+        run: |
+          case "${GITHUB_REF}" in
+            refs/tags/v*) echo "ref OK: ${GITHUB_REF}" ;;
+            *) echo "::error::release ran on a non-release ref: ${GITHUB_REF}"; exit 1 ;;
+          esac
+
+      - name: Checkout overlay
+        uses: actions/checkout@v4
+
+      - name: Assert tag matches roamux/build/VERSION
+        run: python3 roamux/build/release_version.py --check-tag "${GITHUB_REF_NAME}"
+
+      # roam-285 + roam-290: repeated here inside roamux-release-publish after deployment approval.
+      - name: Refuse a same-version re-cut (roam-285)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          EVENT_FORCED: ${{ github.event_name == 'push' && github.event.forced == true }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_FORCED:-false}" = "true" ]; then
+            echo "::error::tag ${TAG} was force-moved (ref update with roamux/build/VERSION unchanged) — a re-cut re-stamps the same CFBundleVersion and strands existing users (roam-285/H4). Bump roamux/build/VERSION and cut a new tag."
+            exit 1
+          fi
+          err="${RUNNER_TEMP:-/tmp}/gh-prior-release.err"
+          set +e
+          body=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>"$err")
+          rc=$?
+          set -e
+          verdict=$(printf '%s' "$body" | python3 -c '
+          import json, sys
+          rc = int(sys.argv[1])
+          try:
+              d = json.loads(sys.stdin.read())
+          except ValueError:
+              print("error non-JSON response"); sys.exit(0)
+          if not isinstance(d, dict):
+              print("error non-object response"); sys.exit(0)
+          if rc == 0:
+              print("published " + str(d["id"]) if type(d.get("id")) is int else "error release object without an integer id")
+          elif d.get("status") == "404":
+              print("absent")
+          else:
+              print("error HTTP status " + str(d.get("status")) + ": " + str(d.get("message")))
+          ' "$rc")
+          case "$verdict" in
+            published\ *)
+              echo "::error::a release for ${TAG} is already PUBLISHED (release id ${verdict#published }) — re-cutting the same version re-stamps the same CFBundleVersion and strands existing users (roam-285/H4). Bump roamux/build/VERSION and cut a new tag."
+              exit 1 ;;
+            absent)
+              echo "no published release for ${TAG}; proceeding" ;;
+            *)
+              echo "::error::could not verify prior releases for ${TAG}: ${verdict#error } — $(head -1 "$err" 2>/dev/null || true)"
+              exit 1 ;;
+          esac
+
+      # roam-290 (P5-04): preserve partial-secret fail-fast, and fail closed if Apple Developer ID
+      # signing secrets are populated — isolated hosted Apple signing is deferred to #90 so
+      # untrusted builder-produced Python signing modules never execute inside this job.
+      - name: "Resolve signing mode (fail closed on signed until #90)"
+        id: mode
         env:
           ROAMUX_DEVELOPER_ID_CERT_P12: ${{ secrets.ROAMUX_DEVELOPER_ID_CERT_P12 }}
           ROAMUX_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.ROAMUX_DEVELOPER_ID_CERT_PASSWORD }}
@@ -283,52 +359,59 @@ jobs:
           ROAMUX_NOTARY_ISSUER_ID: ${{ secrets.ROAMUX_NOTARY_ISSUER_ID }}
           ROAMUX_NOTARY_PRIVATE_KEY: ${{ secrets.ROAMUX_NOTARY_PRIVATE_KEY }}
         run: |
-          bash roamux/app/release/keychain_setup.sh
-          # Same-step: $GITHUB_ENV is not yet visible here, so source the file.
-          source "${RUNNER_TEMP}/roamux-signing/env.sh"
-          # roam-97: Chromium's signer needs the BUILT signing package (the
-          # GN-generated build_props_config.py under "<out>/Chromium Packaging/
-          # signing"). That is produced by chrome/installer/mac:copy_signing in
-          # the PER-SLICE build dirs (out/Release-<cpu>), NOT the universalized
-          # out/Release (which holds only the merged .app). It is arch-independent,
-          # so point sign_roamux at the arm64 slice's build output.
-          export ROAMUX_CHROMIUM_OUT="${CHROMIUM_SRC}/out/Release-arm64"
-          # roam-97: the signer requires a separate --output DIR and leaves the
-          # bare signed app at <output>/stable/Roamux.app (which sign_roamux then
-          # promotes back onto ROAMUX_APP).
-          mkdir -p "${RUNNER_TEMP}/roamux-signing/out"
-          python3 roamux/app/release/sign_roamux.py \
-            --mode signed \
-            --app "${ROAMUX_APP}" \
-            --identity "${ROAMUX_SIGN_IDENTITY}" \
-            --output "${RUNNER_TEMP}/roamux-signing/out" \
-            --notary-key "${ROAMUX_NOTARY_KEY_PATH}" \
-            --notary-key-id "${ROAMUX_NOTARY_KEY_ID}" \
-            --notary-issuer "${ROAMUX_NOTARY_ISSUER_ID}"
+          set -euo pipefail
+          MODE="$(python3 roamux/app/release/signing_mode.py)"
+          case "${MODE}" in
+            unsigned)
+              echo "signing mode: unsigned"
+              echo "mode=unsigned" >> "$GITHUB_OUTPUT" ;;
+            signed)
+              echo "::error::Apple Developer ID signed mode is not wired in the isolated hosted job yet (deferred to #90 — builder-produced signing code is never executed here; roam-290)"
+              exit 1 ;;
+            *)
+              echo "::error::unexpected signing mode '${MODE}' from signing_mode.py — refusing to continue"
+              exit 1 ;;
+          esac
 
-      - name: Verify signed artifact (signed mode)
-        if: steps.mode.outputs.mode == 'signed'
+      # roam-290: same-run download (no run-id override) into a path isolated from GITHUB_WORKSPACE.
+      - name: Download unsigned build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: roamux-macos-universal2-unsigned
+          path: ${{ runner.temp }}/unsigned-artifacts
+
+      # roam-290 (P5-08): fail closed unless the handoff directory holds the exact regular-file
+      # pair {Roamux.dmg, Roamux.zip} — rejects missing/expired artifacts, symlinks, empty files,
+      # directories, and unexpected sibling entries.
+      - name: Validate unsigned handoff artifacts
         run: |
-          # roam-97: verify the signature we actually produce. Notarization +
-          # stapling are DEFERRED to #90 (real signed E2E), so `xcrun stapler
-          # validate` / `spctl --assess` — which require a notarization ticket —
-          # are deferred with them (they cannot pass until #90 submits to notary).
-          codesign --verify --strict --deep --verbose=2 "${ROAMUX_APP}"
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/unsigned-artifacts"
+          if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+            echo "::error::unsigned handoff directory missing or symlink (artifact may have expired): $dir"
+            exit 1
+          fi
+          entries="$(LC_ALL=C ls -A "$dir" | sort)"
+          expected="$(printf 'Roamux.dmg\nRoamux.zip')"
+          if [ "$entries" != "$expected" ]; then
+            echo "::error::unsigned handoff directory contents mismatch — expected exact {Roamux.dmg, Roamux.zip}, got: ${entries:-<empty>}"
+            exit 1
+          fi
+          for f in Roamux.dmg Roamux.zip; do
+            p="$dir/$f"
+            if [ -L "$p" ] || [ ! -f "$p" ] || [ ! -s "$p" ]; then
+              echo "::error::unsigned handoff artifact invalid (must be non-empty regular file, not symlink): $p"
+              exit 1
+            fi
+          done
+          echo "[ok] unsigned handoff validated: Roamux.dmg + Roamux.zip"
 
-      - name: Log unsigned artifact state (unsigned mode)
-        if: steps.mode.outputs.mode == 'unsigned'
-        run: python3 roamux/app/release/sign_roamux.py --mode unsigned --app "${ROAMUX_APP}"
+      - name: Vendor Sparkle (pinned + hash-verified)
+        run: python3 roamux/build/fetch_sparkle.py
 
-      - name: Package .dmg / .zip
-        run: |
-          python3 roamux/app/release/package_roamux.py \
-            --app "${ROAMUX_APP}" \
-            --zip "${CHROMIUM_SRC}/out/Release/Roamux.zip" \
-            --dmg "${CHROMIUM_SRC}/out/Release/Roamux.dmg"
-
-      # --- roam-34: the update leg. The Sparkle EdDSA signature is required in
-      # EVERY mode (K3) — gated on the Sparkle key's presence, NOT the Apple
-      # signing mode. A release without the Sparkle key hard-fails.
+      # --- roam-34 + roam-290: the update leg. The Sparkle EdDSA signature is required in
+      # EVERY mode (K3). SPARKLE_ED_PRIVATE_KEY is bound to this SINGLE step on the hosted
+      # macos-26 runner only. Generated appcast.xml lands in a fresh trusted output dir.
       - name: Sign updates + generate appcast (every mode)
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
@@ -341,78 +424,202 @@ jobs:
           printf '%s' "${SPARKLE_ED_PRIVATE_KEY:?Sparkle EdDSA key required for every release (K3)}" > "$keyfile"
           chmod 600 "$keyfile"
           bin="roamux/third_party/sparkle/bin/sign_update"
-          rel="${CHROMIUM_SRC}/out/Release"
+          in_dir="${RUNNER_TEMP}/unsigned-artifacts"
+          out_dir="${RUNNER_TEMP}/release-output"
+          rm -rf "$out_dir"
+          mkdir -p "$out_dir"
           # Sign the FINAL artifacts (byte-exact), then build the appcast whose
           # enclosure url is the per-tag artifact download URL.
           for art in Roamux.zip Roamux.dmg; do
-            sig="$(python3 roamux/app/appcast/sign_update_wrapper.py               --sign-update-bin "$bin" --artifact "$rel/$art" --key-file "$keyfile")"
+            sig="$(python3 roamux/app/appcast/sign_update_wrapper.py \
+              --sign-update-bin "$bin" --artifact "$in_dir/$art" --key-file "$keyfile")"
             [ "$art" = "Roamux.zip" ] && ZIP_SIG="$sig"
           done
           url="https://github.com/xinquan568/roamux/releases/download/${TAG}/Roamux.zip"
-          # roam-141: sparkle:version = the numeric (Sparkle-orderable) encoding, matching the
-          # stamped CFBundleVersion; shortVersionString = the human tag string for the dialog.
           appcast_ver="$(python3 roamux/build/release_version.py --tag "${TAG}" --field bundle)"
-          # roam-156: shortVersionString comes from roamux/build/VERSION, not the tag, so
-          # the string Sparkle shows is the same one compiled into the binary rather than
-          # merely equal to it. (The `Assert tag matches` gate above already proves tag ==
-          # VERSION, so this is not a behaviour change — it makes the property structural
-          # instead of gate-dependent.) appcast_ver stays tag-derived: the numeric
-          # Sparkle-orderable encoding (roam-141) is legitimately a function of the tag.
           appcast_short="$(python3 roamux/build/release_version.py --field source)"
-          python3 roamux/app/appcast/generate_appcast.py             --version "${appcast_ver}" --short-version "${appcast_short}" --enclosure-url "$url"             --artifact "$rel/Roamux.zip" --ed-signature "$ZIP_SIG"             --pub-date "$(date -u '+%a, %d %b %Y %H:%M:%S +0000')"             --out "$rel/appcast.xml"
+          python3 roamux/app/appcast/generate_appcast.py \
+            --version "${appcast_ver}" --short-version "${appcast_short}" --enclosure-url "$url" \
+            --artifact "$in_dir/Roamux.zip" --ed-signature "$ZIP_SIG" \
+            --pub-date "$(date -u '+%a, %d %b %Y %H:%M:%S +0000')" \
+            --out "$out_dir/appcast.xml"
           rm -f "$keyfile"
 
-      # roam-286 (grill C1 steps 3-5 / M42): this step holds NO Sparkle secret. Staging validation is a
-      # public-key operation and is done with the committed SUPublicEDKey only (pure-Python
-      # reference verifier). It used to import the production PRIVATE key into the runner's login
-      # keychain for Sparkle's CLI verifier, with a bash EXIT trap as the only cleanup — on the Mac
-      # and login user that also run every same-repo PR job. The private key now touches exactly one
-      # step (the sign step above); keychain_cleanup.sh removes any legacy item left by earlier runs.
+      # roam-286 + roam-290 (P5-02 / E8-01 / E8-08): holds NO signing secrets. Lists paginated
+      # /releases fail-closed (requiring >= 1 valid JSON list and valid record schemas), NEVER
+      # calls DELETE on any release (GitHub DELETE has no atomic draft-only precondition, so
+      # stale drafts from an interrupted cut must be deleted explicitly by the operator before
+      # retrying), refuses any pre-existing published or draft release for TAG, creates the fresh
+      # draft, asserts zero published releases + exactly one draft for TAG, downloads staging
+      # assets strictly by asset ID from RELEASE_ID, and validates signature + bundled Info.plist
+      # continuity (+ single-transition policy).
       - name: Create DRAFT release + staging-validate the DOWNLOADED assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          rel="${CHROMIUM_SRC}/out/Release"
-          # Re-cut safety (roam-124): a prior release on this tag makes create() spawn a
-          # SECOND draft while an edit-by-tag would publish the OLD release. Delete the
-          # predecessor (the re-pointed tag orphaned it anyway) so the tag is unambiguous
-          # for the staging download, and track OUR draft by id for the publish step.
-          # gh api prints the 404 error BODY to stdout (--jq unapplied) while exiting
-          # nonzero (roam-126) — gate the capture on the exit code, never the output,
-          # and refuse a non-numeric id outright.
-          prior=""
-          if out=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq .id 2>/dev/null); then
-            prior="${out}"
+          in_dir="${RUNNER_TEMP}/unsigned-artifacts"
+          out_dir="${RUNNER_TEMP}/release-output"
+          if ! rel_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases")"; then
+            echo "::error::could not list releases for ${TAG} (fail-closed)"
+            exit 1
           fi
-          case "${prior}" in
-            *[!0-9]*) echo "::error::unexpected prior-release id '${prior}'"; exit 1 ;;
+          plan="$(printf '%s' "$rel_json" | python3 -c '
+          import json, sys
+          tag = sys.argv[1]
+          raw = sys.stdin.read().strip()
+          if not raw:
+              print("error empty response"); sys.exit(0)
+          dec = json.JSONDecoder()
+          idx, pages, items = 0, 0, []
+          try:
+              while idx < len(raw):
+                  while idx < len(raw) and raw[idx].isspace():
+                      idx += 1
+                  if idx >= len(raw):
+                      break
+                  obj, idx = dec.raw_decode(raw, idx)
+                  if not isinstance(obj, list):
+                      print("error non-list response"); sys.exit(0)
+                  pages += 1
+                  items.extend(obj)
+          except ValueError:
+              print("error non-JSON response"); sys.exit(0)
+          if pages < 1:
+              print("error no JSON pages"); sys.exit(0)
+          published, drafts = [], []
+          for r in items:
+              if (not isinstance(r, dict) or type(r.get("id")) is not int
+                      or not isinstance(r.get("draft"), bool)
+                      or (r.get("tag_name") is not None and not isinstance(r.get("tag_name"), str))):
+                  print("error malformed release record"); sys.exit(0)
+              if r.get("tag_name") == tag:
+                  (drafts if r["draft"] else published).append(str(r["id"]))
+          if published:
+              print("published " + ",".join(published)); sys.exit(0)
+          if drafts:
+              print("drafts " + ",".join(drafts)); sys.exit(0)
+          print("clear")
+          ' "$TAG")"
+          case "$plan" in
+            clear)
+              echo "no prior release or draft for ${TAG}; creating draft" ;;
+            published\ *)
+              echo "::error::refusing to overwrite PUBLISHED release(s) ${plan#published } for ${TAG}"
+              exit 1 ;;
+            drafts\ *)
+              echo "::error::stale draft release(s) ${plan#drafts } already exist for ${TAG} — automatic DELETE is disabled because GitHub DELETE has no draft-only precondition (roam-290/E8-01); delete the stale draft(s) manually after confirming they are drafts, then retry"
+              exit 1 ;;
+            *)
+              echo "::error::could not inspect prior releases for ${TAG}: ${plan#error }"
+              exit 1 ;;
           esac
-          if [ -n "${prior}" ]; then
-            echo "re-cut: deleting prior release ${prior} for ${TAG}"
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${prior}"
-          fi
           # Draft, non-prerelease; assets get per-tag download URLs.
           gh release create "$TAG" --draft --prerelease=false \
             --title "Roamux ${TAG}" --notes "Roamux ${TAG}" \
-            "$rel/Roamux.dmg" "$rel/Roamux.zip" "$rel/appcast.xml"
-          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
-            --jq "[.[] | select(.tag_name == \"${TAG}\" and .draft)][0].id // empty")
-          if [ -z "${release_id}" ]; then
-            echo "::error::draft release id not found for ${TAG}"; exit 1
+            "$in_dir/Roamux.dmg" "$in_dir/Roamux.zip" "$out_dir/appcast.xml"
+          if ! after_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases")"; then
+            echo "::error::could not verify created draft release for ${TAG} (fail-closed)"
+            exit 1
+          fi
+          release_id="$(printf '%s' "$after_json" | python3 -c '
+          import json, sys
+          tag = sys.argv[1]
+          raw = sys.stdin.read().strip()
+          if not raw:
+              print("error empty response"); sys.exit(0)
+          dec = json.JSONDecoder()
+          idx, pages, items = 0, 0, []
+          try:
+              while idx < len(raw):
+                  while idx < len(raw) and raw[idx].isspace():
+                      idx += 1
+                  if idx >= len(raw):
+                      break
+                  obj, idx = dec.raw_decode(raw, idx)
+                  if not isinstance(obj, list):
+                      print("error non-list response"); sys.exit(0)
+                  pages += 1
+                  items.extend(obj)
+          except ValueError:
+              print("error non-JSON response"); sys.exit(0)
+          if pages < 1:
+              print("error no JSON pages"); sys.exit(0)
+          published, drafts = [], []
+          for r in items:
+              if (not isinstance(r, dict) or type(r.get("id")) is not int
+                      or not isinstance(r.get("draft"), bool)
+                      or (r.get("tag_name") is not None and not isinstance(r.get("tag_name"), str))):
+                  print("error malformed release record"); sys.exit(0)
+              if r.get("tag_name") == tag:
+                  (drafts if r["draft"] else published).append(r["id"])
+          if published:
+              print("error published release appeared for tag: " + str(published)); sys.exit(0)
+          if len(drafts) != 1:
+              print("error expected exactly 1 draft with integer id, got " + str(drafts)); sys.exit(0)
+          print(str(drafts[0]))
+          ' "$TAG")"
+          case "${release_id}" in
+            ""|*[!0-9]*)
+              echo "::error::draft release id lookup failed for ${TAG}: ${release_id}"
+              exit 1 ;;
+          esac
+          # K2 + roam-290 (P5-02): download ACTUAL DRAFT ASSETS strictly by asset ID from RELEASE_ID.
+          if ! assets_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets")"; then
+            echo "::error::could not list assets for draft release ${release_id}"
+            exit 1
+          fi
+          asset_ids="$(printf '%s' "$assets_json" | python3 -c '
+          import json, sys
+          try:
+              items = json.loads(sys.stdin.read())
+          except ValueError:
+              print("error non-JSON assets"); sys.exit(0)
+          if not isinstance(items, list):
+              print("error non-list assets"); sys.exit(0)
+          by_name = {}
+          for a in items:
+              if isinstance(a, dict) and isinstance(a.get("name"), str) and type(a.get("id")) is int:
+                  by_name.setdefault(a["name"], []).append(a["id"])
+          out = []
+          for req in ("appcast.xml", "Roamux.zip"):
+              ids = by_name.get(req, [])
+              if len(ids) != 1:
+                  print(f"error expected 1 asset named {req}, got {ids}"); sys.exit(0)
+              out.append(str(ids[0]))
+          print("ok " + " ".join(out))
+          ')"
+          case "$asset_ids" in
+            ok\ *)
+              set -- ${asset_ids#ok }
+              appcast_asset_id="$1"
+              zip_asset_id="$2" ;;
+            *)
+              echo "::error::draft release ${release_id} asset resolution failed: ${asset_ids#error }"
+              exit 1 ;;
+          esac
+          dl="${RUNNER_TEMP}/roamux-staging"
+          rm -rf "$dl"
+          mkdir -p "$dl"
+          gh api -H "Accept: application/octet-stream" \
+            "repos/${GITHUB_REPOSITORY}/releases/assets/${appcast_asset_id}" > "$dl/appcast.xml"
+          gh api -H "Accept: application/octet-stream" \
+            "repos/${GITHUB_REPOSITORY}/releases/assets/${zip_asset_id}" > "$dl/Roamux.zip"
+          rel_ver="$(python3 roamux/build/release_version.py --field source)"
+          if [ -f "roamux/app/sparkle-rotation-signing-key.plist" ]; then
+            python3 roamux/app/appcast/verify_appcast.py \
+              --appcast "$dl/appcast.xml" --artifact "$dl/Roamux.zip" \
+              --public-key-plist roamux/app/sparkle-Info.plist \
+              --verify-bundle-plist --version "${rel_ver}" \
+              --transition-signing-key-plist roamux/app/sparkle-rotation-signing-key.plist
+          else
+            python3 roamux/app/appcast/verify_appcast.py \
+              --appcast "$dl/appcast.xml" --artifact "$dl/Roamux.zip" \
+              --public-key-plist roamux/app/sparkle-Info.plist \
+              --verify-bundle-plist --version "${rel_ver}"
           fi
           echo "RELEASE_ID=${release_id}" >> "$GITHUB_ENV"
-          # K2: validate the ACTUAL DRAFT ASSETS, not the local files — download
-          # the appcast + artifact from the draft and verify those bytes against
-          # the committed SUPublicEDKey (public key only, roam-286), before publish.
-          dl="${RUNNER_TEMP}/roamux-staging"
-          mkdir -p "$dl"
-          gh release download "$TAG" --pattern 'appcast.xml' \
-            --pattern 'Roamux.zip' --dir "$dl" --clobber
-          python3 roamux/app/appcast/verify_appcast.py \
-            --appcast "$dl/appcast.xml" --artifact "$dl/Roamux.zip" \
-            --public-key-plist roamux/app/sparkle-Info.plist
 
       - name: Publish (only after staging validation)
         env:
@@ -422,11 +629,8 @@ jobs:
           set -euo pipefail
           # make_latest so the production /releases/latest/download/appcast.xml feed (SUFeedURL)
           # resolves to this release (K2, roam-32) — but ONLY when this tag orders at or above the
-          # current latest (roam-285, grill M2): publishing an older tag with make_latest would
-          # re-point the whole fleet's feed backwards. `latest` is GitHub's newest published,
-          # non-prerelease release (Roamux alphas qualify: prerelease=false); a 404 body means none
-          # exists yet; any other lookup failure, a malformed body or an unorderable tag stops the
-          # job before the PATCH. PATCH by id — edit-by-tag can hit a different release (roam-124).
+          # current latest (roam-285, grill M2). PATCH by id — edit-by-tag can hit a different
+          # release (roam-124).
           err="${RUNNER_TEMP:-/tmp}/gh-latest-release.err"
           set +e
           body=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" 2>"$err")
@@ -478,39 +682,11 @@ jobs:
         with:
           name: roamux-macos-universal2
           path: |
-            ${{ env.CHROMIUM_SRC }}/out/Release/Roamux.dmg
-            ${{ env.CHROMIUM_SRC }}/out/Release/Roamux.zip
-            ${{ env.CHROMIUM_SRC }}/out/Release/appcast.xml
+            ${{ runner.temp }}/unsigned-artifacts/Roamux.dmg
+            ${{ runner.temp }}/unsigned-artifacts/Roamux.zip
+            ${{ runner.temp }}/release-output/appcast.xml
+          if-no-files-found: error
 
       - name: Remove signing material
         if: always()
         run: bash roamux/app/release/keychain_cleanup.sh
-
-      # roam-279 (grill H6): the build step re-points the shared base's overlay symlink at THIS
-      # job's checkout and, until now, nothing restored it — after every release the operator's
-      # next local build silently compiled the runner's _work tree. tier2_job.sh restores via an
-      # EXIT trap; a workflow step has no trap, so this always() step is the equivalent. Best
-      # effort by nature (it needs a live runner inside GitHub's cancellation window); forced
-      # termination and machine sleep are roam-280's reconcile-first assertion. LAST on purpose:
-      # nothing may run after it against a flipped base. Its three exit paths are executed by
-      # test_workflow_invariants.py (ReleaseOverlayRestoreBehaviourTest).
-      - name: Restore canonical overlay symlink
-        if: always()
-        run: |
-          set -euo pipefail
-          if [ -z "${CHROMIUM_SRC:-}" ] || [ -z "${CANONICAL_OVERLAY:-}" ]; then
-            echo "::notice::overlay restore skipped: the machine env never resolved, so the symlink was never flipped"
-            exit 0
-          fi
-          link="${CHROMIUM_SRC}/roamux"
-          if [ -e "${link}" ] && [ ! -L "${link}" ]; then
-            echo "::error::${link} is a real directory, not the overlay symlink — refusing to link into it (ln -sfn would create ${link}/roamux and report success); repair the base checkout by hand"
-            exit 1
-          fi
-          ln -sfn "${CANONICAL_OVERLAY}" "${link}"
-          actual="$(readlink "${link}" || true)"
-          if [ "${actual}" != "${CANONICAL_OVERLAY}" ]; then
-            echo "::error::overlay symlink restore failed: ${link} -> ${actual:-<none>} (expected ${CANONICAL_OVERLAY})"
-            exit 1
-          fi
-          echo "overlay symlink restored to ${CANONICAL_OVERLAY}"

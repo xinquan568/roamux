@@ -104,7 +104,7 @@ jobs:
     # stay excluded here (they cannot reach the builder or the fallback; the announce job tells them).
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false) }}
     # roam-279 (grill H5): the three self-hosted jobs — this one, nightly-selfhosted and release's
-    # build-sign-package — reset and re-patch the SAME base checkout and re-point the same overlay
+    # build — reset and re-patch the SAME base checkout and re-point the same overlay
     # symlink. Their serialization used to be an accident of having one runner; this job-level
     # group (shared across the three workflows) declares it, so it survives a second runner.
     # cancel-in-progress: false — never kill a running build. queue: max — waiting jobs queue in
