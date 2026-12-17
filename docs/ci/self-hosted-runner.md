@@ -57,8 +57,10 @@ snapshots (`tart`/Anka). Adopt these the moment this stops being a single-operat
   protected-`main` pushes OR same-repo (non-fork) PRs; `nightly.yml` — the schedule OR a main-only
   manual dispatch. **No catch-alls.** Fork PRs are structurally unable to reach self-hosted labels
   (R15). **Tighten to protected-refs/merge-queue the day this repo gains outside collaborators.**
-- **No GitHub secrets on this tier** — tier-3 secrets live only in the protected `release`
-  Environment.
+- **No GitHub secrets on this tier (or in release `build`)** — tier-3 secrets live only in the
+  protected `release` Environment, which is bound exclusively to the hosted `macos-26`
+  `sign-and-publish` job (`roam-290`). The self-hosted release `build` job holds `contents: read`,
+  no `environment:`, and zero secrets.
 
 ## Runbook
 

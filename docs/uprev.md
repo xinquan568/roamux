@@ -222,8 +222,9 @@ uprev — a queued run, a re-run, or a PR not yet updated past the uprev merge �
 new-pin base and fails. Landing the uprev does not fix those runs by itself: before resuming normal traffic,
 cancel stale queued runs and start fresh ones from revisions that include the uprev.
 
-Then follow
-`docs/release.md` §Rehearsal obligation before the next release is cut from the new pin.
+Then follow `docs/release.md` §Rehearsal obligation (using a published post-split tag — never
+approving a pre-split tag such as `v0.0.1-alpha.10`, roam-290) once the next release is cut from
+the new pin.
 
 ## Per-pin obligation register
 
