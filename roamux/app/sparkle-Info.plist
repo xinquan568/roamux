@@ -2,10 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- SPDX-License-Identifier: Apache-2.0
      roam-32 (plan §13.6): Sparkle keys merged into the app Info.plist when
-     roamux_enable_sparkle=true. SUPublicEDKey is the real production Sparkle
-     EdDSA public key (minted in roam-34). The matching PRIVATE key lives only
-     in the protected release Environment as SPARKLE_ED_PRIVATE_KEY and is
-     never committed. Sparkle supports key rotation, never removal.
+     roamux_enable_sparkle=true. SUPublicEDKey is the rotated production Sparkle
+     EdDSA public key (minted off-builder for roam-290 / roam-372). The matching
+     PRIVATE key lives only in the protected release Environment (swapped after
+     the v0.0.1-alpha.11 transition cut) and is never committed. Sparkle supports
+     key rotation, never removal.
      roam-289 (grill M17): SUVerifyUpdateBeforeExtraction — the archive is
      EdDSA-verified BEFORE extraction (Sparkle 2 defaults to NO and would run
      the zip/dmg parsers on unauthenticated bytes). Requires EdDSA-signed
@@ -18,7 +19,7 @@
   <key>SUFeedURL</key>
   <string>https://github.com/xinquan568/roamux/releases/latest/download/appcast.xml</string>
   <key>SUPublicEDKey</key>
-  <string>VhHW37r/RYqzm5WITbR9sUN9a8PJjqs3p4Gx0bQ8zz4=</string>
+  <string>OFP/SYIXy0OjJvGjl8INqXkgo1L3xpkzkSetgTFY52I=</string>
   <key>SUVerifyUpdateBeforeExtraction</key>
   <true/>
   <key>SUEnableAutomaticChecks</key>
