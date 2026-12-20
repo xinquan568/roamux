@@ -309,15 +309,16 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlEditTest,
   }
 
   // Make a DIFFERENT tab eligible; the owning tab stays ineligible.
+  const GURL eligible_url = embedded_test_server()->GetURL("/title1.html");
   ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
-      browser(), GURL("https://example.test/start"),
+      browser(), eligible_url,
       WindowOpenDisposition::kNewBackgroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
   content::WebContents* other =
       browser()->tab_strip_model()->GetWebContentsAt(1);
   tabs::TabInitialUrlHelper::MaybeCreateForWebContents(other);
   tabs::TabInitialUrlHelper::FromWebContents(other)->SetUserInitialUrl(
-      GURL("https://example.test/start"));
+      eligible_url);
   ASSERT_TRUE(tabs::CanReloadInitialUrlForContents(other));
   ASSERT_FALSE(tabs::CanReloadInitialUrlForContents(owner))
       << "the owning tab must stay ineligible or this proves nothing";
