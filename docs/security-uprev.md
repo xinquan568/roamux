@@ -46,17 +46,22 @@ Outcomes: **current**, **behind** (with **breach** past 14 days), or **undetermi
 after one retry, an unexpected response, or an unparseable pin — nothing is published and the run is red so a blind
 check is visible).
 
-On the canonical repository's `main` branch only, the check keeps **one tracking issue per staleness episode**
-(title `Chromium pin staleness: <pin> is behind stable`, identified by the body line
-`Tracker key: roamux-pin-staleness/<pin>`, labels `E0-foundation` + `release`, milestone `v0.0.1`): on a breach it
-creates the tracker or silently updates its body; when the pin is current or back within the SLA it closes the
-tracker with one comment; when the pin moves, the old episode's tracker is closed and a new one starts if the new pin
-is also in breach. Closing a tracker by hand ends that episode — the check never reopens it. Two overlapping runs can
-both create a tracker (an accepted residual: hosted jobs carry no concurrency group); the next run lists every
-tracker it finds. A failed tracker lookup never means "no tracker": nothing is created, the run is red. Everywhere
-else (forks, other branches) the check only writes the summary.
+On the canonical repository's `main` branch only, the check keeps **one tracking issue per staleness episode**.
+The title is `Chromium pin staleness: <pin> is behind stable` and the body identifies the tracker with the line
+`Tracker key: roamux-pin-staleness/<pin>`.
 
-The tracker links the current remediation issue; the uprev itself is done per `docs/uprev.md`.
+New trackers get the labels `E0-foundation` and `release` with no release milestone by default. Pass
+`--milestone NAME` to assign a GitHub milestone at creation. The tracker body points to `docs/uprev.md` by
+default. Pass `--remediation-issue N` to link issue `#N` instead when creating or updating the tracker.
+
+On a breach, the check creates the tracker or silently updates its body. When the pin is current or back within
+the SLA, the check closes the tracker with one comment. When the pin moves, the check closes the old tracker
+and starts a new one if the new pin is also in breach. Closing a tracker by hand ends that episode — the check
+never reopens it.
+
+Two overlapping runs can both create a tracker because hosted jobs have no concurrency group. The next run
+lists every tracker it finds. If the lookup fails, the check creates nothing and the run is red. Everywhere
+else (forks, other branches) the check only writes the summary.
 
 ## The CVE clause — a human process
 
@@ -75,5 +80,4 @@ that is the maintainer's triage. The policy chosen here (open to revision):
 
 - It does not know about CVEs, exploitation, or applicability (clause 2 is manual).
 - It reports the `mac` channel only.
-- It does not move the pin; it points at the remediation issue. The uprev procedure, the flag obligations and the
-  rebrand gates are `docs/uprev.md`'s.
+- It does not move the pin. See [docs/uprev.md](uprev.md) for the uprev procedure, flag obligations and rebrand gates.

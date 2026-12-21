@@ -243,9 +243,10 @@ class RenderingTest(unittest.TestCase):
     def test_issue_body_carries_the_key_and_links(self):
         t = tool()
         m = t.measure(PIN, t.select(history(), serving(), PIN), TODAY, 14)
-        body = t.render_issue_body(m, PIN, milestone_dates={}, remediation_issue=293)
+        body = t.render_issue_body(m, PIN, milestone_dates={})
         self.assertIn(t.tracker_key(PIN), body)
-        self.assertIn("#293", body)
+        self.assertIn("docs/uprev.md", body)
+        self.assertNotRegex(body, r"#\d+|#None")
         self.assertIn("(https://github.com/xinquan568/roamux/blob/main/docs/security-uprev.md)", body)
         self.assertIn("150.0.7871.47` (2026-07-02, fraction group 194)", body)
         self.assertIn("154.0.8037.44` (0.005, group 195)", body)
@@ -325,7 +326,7 @@ class MainTest(unittest.TestCase):
         self.assertIn("::error::", out)
         self.assertIn("undeterminable", self.summary.read_text())
 
-    def test_publish_creates_a_tracker_on_breach(self):
+    def _create_tracker(self, *extra):
         gh_calls = []
 
         def gh(argv):
@@ -336,14 +337,32 @@ class MainTest(unittest.TestCase):
                 return "https://github.com/xinquan568/roamux/issues/500\n"
             return ""
 
-        rc, _ = self._run("--publish", gh=gh)
-        self.assertEqual(rc, 0)
-        kinds = [c[:2] for c in gh_calls]
-        self.assertIn(["issue", "create"], kinds)
-        create = next(c for c in gh_calls if c[:2] == ["issue", "create"])
-        self.assertIn("--label", create)
-        self.assertIn("--milestone", create)
+        rc, out = self._run("--publish", *extra, gh=gh)
+        self.assertEqual(rc, 0, out)
+        creates = [c for c in gh_calls if c[:2] == ["issue", "create"]]
+        self.assertEqual(len(creates), 1)
         self.assertIn("500", self.summary.read_text())
+        return creates[0]
+
+    def test_publish_creates_a_tracker_on_breach(self):
+        create = self._create_tracker()
+        labels = [create[i + 1] for i, arg in enumerate(create) if arg == "--label"]
+        self.assertCountEqual(labels, ["E0-foundation", "release"])
+        self.assertNotIn("--milestone", create)
+        body = create[create.index("--body") + 1]
+        self.assertIn("docs/uprev.md", body)
+        self.assertNotIn("#293", body)
+
+    def test_publish_omits_an_empty_milestone(self):
+        create = self._create_tracker("--milestone", "")
+        self.assertNotIn("--milestone", create)
+
+    def test_publish_uses_explicit_milestone_and_remediation_issue(self):
+        create = self._create_tracker("--milestone", "Next release", "--remediation-issue", "456")
+        self.assertEqual(create[create.index("--milestone") + 1], "Next release")
+        body = create[create.index("--body") + 1]
+        self.assertIn("uprev issue #456", body)
+        self.assertNotIn("docs/uprev.md", body)
 
     def test_lookup_failure_publishes_nothing_and_exits_one(self):
         gh_calls = []
@@ -400,11 +419,14 @@ class MainTest(unittest.TestCase):
                 return next(listings)
             return ""
 
-        rc, _ = self._run("--publish", gh=gh)
+        rc, _ = self._run("--publish", "--milestone", "Next release", "--remediation-issue", "456", gh=gh)
         self.assertEqual(rc, 0)
         kinds = [c[:2] for c in calls]
         self.assertNotIn(["issue", "create"], kinds)
         self.assertIn(["issue", "edit"], kinds)
+        edit = calls[kinds.index(["issue", "edit"])]
+        self.assertNotIn("--milestone", edit)
+        self.assertIn("uprev issue #456", edit[edit.index("--body") + 1])
         self.assertIn("update #77", self.summary.read_text())
 
     def test_create_is_suppressed_when_the_recheck_fails(self):

@@ -45,7 +45,7 @@ residual under the hosted-job no-concurrency invariant; the next run lists every
 Usage:
   pin_staleness.py [--pin-file roamux/build/CHROMIUM_PIN] [--today YYYY-MM-DD] [--threshold-days 14]
                    [--summary FILE] [--dry-run | --publish] [--platform mac] [--repo owner/name]
-                   [--remediation-issue N] [--retry-delay SECONDS]
+                   [--milestone NAME] [--remediation-issue N] [--retry-delay SECONDS]
 """
 
 import argparse
@@ -61,9 +61,8 @@ import urllib.request
 
 DEFAULT_THRESHOLD_DAYS = 14
 DEFAULT_REPO = "xinquan568/roamux"
-DEFAULT_REMEDIATION_ISSUE = 293
+DEFAULT_REMEDIATION_ISSUE = None
 TRACKER_LABELS = ("E0-foundation", "release")
-TRACKER_MILESTONE = "v0.0.1"
 KEY_PREFIX = "roamux-pin-staleness/"
 SLA_DOC_URL = "https://github.com/xinquan568/roamux/blob/main/docs/security-uprev.md"
 KEY_LINE_RE = re.compile(r"^Tracker key: roamux-pin-staleness/(\d+\.\d+\.\d+\.\d+)$", re.M)
@@ -355,7 +354,7 @@ def decide_actions(measurement, trackers, pin):
     return actions
 
 
-def apply_actions(actions, gh, repo, pin, title, body, today):
+def apply_actions(actions, gh, repo, pin, title, body, today, *, milestone_name=None):
     """Runs the actions in order; the first failure is returned as mutation-failed with what was done.
     A create re-runs discovery immediately before creating: if the episode appeared meanwhile (an
     overlapping run) it is updated or left closed instead; if that second lookup fails, nothing is
@@ -376,8 +375,12 @@ def apply_actions(actions, gh, repo, pin, title, body, today):
                 if again:
                     done.append(("leave-closed", again[0].number))
                     continue
-                url = gh(["issue", "create", "--repo", repo, "--title", title, "--body", body,
-                          *sum((["--label", l] for l in TRACKER_LABELS), []), "--milestone", TRACKER_MILESTONE])
+                create = ["issue", "create", "--repo", repo, "--title", title, "--body", body]
+                for label in TRACKER_LABELS:
+                    create.extend(["--label", label])
+                if milestone_name:
+                    create.extend(["--milestone", milestone_name])
+                url = gh(create)
                 m = re.search(r"/issues/(\d+)", url or "")
                 created = int(m.group(1)) if m else None
                 done.append(("create", created))
@@ -479,11 +482,13 @@ def render_issue_body(measurement, pin, milestone_dates, remediation_issue=DEFAU
         lines.append("Rolling (below fraction 1, not counted): " + ", ".join(f"`{s.version}` ({s.fraction:g}, group {s.group})" for s in sel.rolling) + ".")
     if milestone_dates:
         lines.append("Announced stable dates: " + ", ".join(f"M{k} {v}" for k, v in sorted(milestone_dates.items())) + ".")
+    remediation = (f"Remediation: the uprev issue #{remediation_issue}." if remediation_issue is not None
+                   else "Follow `docs/uprev.md` to update the Chromium pin.")
     lines += ["",
               f"SLA ([docs/security-uprev.md]({SLA_DOC_URL})): the pin is at most {DEFAULT_THRESHOLD_DAYS} days behind stable, measured as `stale_days` against qualifying "
               "Mac stable releases; a fixed release within 3 days of an in-the-wild CVE affecting shipped code is a human process "
               "the check does not cover.", "",
-              f"Remediation: the uprev issue #{remediation_issue}. This tracker is updated in place by the scheduled check "
+              f"{remediation} This tracker is updated in place by the scheduled check "
               "(body edits, no comments) and closed automatically when the pin is current or back within the SLA; closing it by "
               "hand ends this episode (no reopen). A new pin starts a new tracker.", "",
               f"Tracker key: {tracker_key(pin)}", ""]
@@ -510,7 +515,9 @@ def main(argv=None, fetch=default_fetch, gh=default_gh, stdout=None):
     mode.add_argument("--publish", action="store_true")
     ap.add_argument("--platform", default="mac")
     ap.add_argument("--repo", default=DEFAULT_REPO)
-    ap.add_argument("--remediation-issue", type=int, default=DEFAULT_REMEDIATION_ISSUE)
+    ap.add_argument("--milestone", default=None, metavar="NAME", help="GitHub milestone for new trackers")
+    ap.add_argument("--remediation-issue", type=int, default=DEFAULT_REMEDIATION_ISSUE, metavar="N",
+                    help="Link issue #N in the tracker body (default: refer to docs/uprev.md)")
     ap.add_argument("--retry-delay", type=lambda s: max(0.0, float(s)), default=1.0)
     args = ap.parse_args(argv)
     today = args.today or datetime.datetime.now(datetime.timezone.utc).date()
@@ -540,7 +547,8 @@ def main(argv=None, fetch=default_fetch, gh=default_gh, stdout=None):
         else:
             actions = decide_actions(measurement, trackers, pin)
             body = render_issue_body(measurement, pin, milestone_dates, args.remediation_issue)
-            publication = apply_actions(actions, gh, args.repo, pin, tracker_title(pin), body, today)
+            publication = apply_actions(actions, gh, args.repo, pin, tracker_title(pin), body, today,
+                                        milestone_name=args.milestone)
             publication.trackers = trackers
 
     _write_summary(args.summary, render_summary(measurement, publication, milestone_dates))
