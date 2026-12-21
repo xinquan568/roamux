@@ -8,10 +8,12 @@
 // COLLAPSED rail — the observable is region_view()->is_expanded_on_hover(),
 // not the persisted VerticalTabStripState (which the pin deliberately never
 // writes, D8). The fixture opens a dedicated browser window whose persisted
-// state starts collapsed, and parks the physical cursor away from the strip
-// (the hover model reads the real pointer).
+// state starts collapsed, and parks the physical cursor away from the strip.
+// While an EventGenerator is alive, it supplies the cursor position on Mac.
 
 #import <Cocoa/Cocoa.h>
+
+#include <memory>
 
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
@@ -42,6 +44,7 @@
 #include "roamux/test/support/roamux_browser_test.h"
 #include "ui/events/test/event_generator.h"
 #include "ui/views/focus/focus_manager.h"
+#include "ui/views/test/mock_activation_controller.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 
@@ -74,10 +77,18 @@ class RoamuxTabStripToggleTest : public test::RoamuxBrowserTest {
   }
 
  protected:
+  void SetUp() override {
+    // Match M159's VerticalTabStripRegionViewTest. Install before any widgets
+    // exist so parallel shards cannot deactivate the strip's widget, store
+    // its live focus or cancel its hover timer.
+    activation_controller_ =
+        std::make_unique<views::test::MockActivationController>();
+    test::RoamuxBrowserTest::SetUp();
+  }
+
   void SetUpOnMainThread() override {
     test::RoamuxBrowserTest::SetUpOnMainThread();
-    // The hover model reads the REAL cursor (IsMouseHovered). Park it far
-    // bottom-right so it can never hover the left-docked strip.
+    // Park the cursor away from the left-docked strip before showing it.
     CGWarpMouseCursorPosition(CGPointMake(4000, 4000));
     PrefService* prefs = browser()->GetProfile()->GetPrefs();
     prefs->SetInteger(roamux::prefs::kTabStripPosition, kPlacementLeft);
@@ -86,9 +97,18 @@ class RoamuxTabStripToggleTest : public test::RoamuxBrowserTest {
     // pref restores collapsed state deterministically.
     prefs->SetBoolean(::prefs::kVerticalTabsCollapsedState, true);
     test_browser_ = CreateBrowser(browser()->GetProfile());
+    // Mock activation bypasses the NSWindow host's propagation of the
+    // browser test's fake full keyboard access to this window.
+    test_view()->GetFocusManager()->SetKeyboardAccessible(true);
+    ASSERT_TRUE(test_view()->GetWidget()->IsActive());
     ASSERT_TRUE(
         base::test::RunUntil([&]() { return region_view() != nullptr; }));
     ASSERT_TRUE(base::test::RunUntil([&]() { return !IsPeekOpen(); }));
+  }
+
+  void TearDownOnMainThread() override {
+    activation_controller_.reset();
+    test::RoamuxBrowserTest::TearDownOnMainThread();
   }
 
   BrowserWindowInterface* test_browser() { return test_browser_; }
@@ -136,6 +156,7 @@ class RoamuxTabStripToggleTest : public test::RoamuxBrowserTest {
   raw_ptr<BrowserWindowInterface, AcrossTasksDanglingUntriaged> test_browser_ =
       nullptr;
   base::test::ScopedFeatureList features_;
+  std::unique_ptr<views::test::MockActivationController> activation_controller_;
 };
 
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, CommandEnabledForLeftDock) {
@@ -184,11 +205,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   // Esc, D6).
   Toggle();
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsPeekOpen(); }));
-  test_browser()->tab_strip_model()->GetActiveWebContents()->Focus();
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    views::View* focused = focus_manager->GetFocusedView();
-    return !(focused && region_view()->Contains(focused));
-  }));
+  views::View* page = test_view()->GetContentsView();
+  page->RequestFocus();
+  ASSERT_TRUE(page->HasFocus());
   generator.PressAndReleaseKey(ui::VKEY_ESCAPE, ui::EF_NONE);
   EXPECT_TRUE(StaysOpen());
 }
@@ -256,11 +275,21 @@ gfx::Point StripCenterInScreen(VerticalTabStripRegionView* region_view) {
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, HoverPromotionToPin) {
   // Hover-reveal via view-level events, then the shortcut PROMOTES the
   // reveal to a pin (D1) — it must not hide under the pointer.
+  RunScheduledLayouts();
+  ASSERT_FALSE(region_view()->GetLocalBounds().IsEmpty());
+  // Keep the generator alive while the hover heuristic samples mouseLocation.
   ui::test::EventGenerator generator = MakeGenerator();
   generator.MoveMouseTo(StripCenterInScreen(region_view()));
+  ASSERT_TRUE(region_view()->IsMouseHovered());
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsPeekOpen(); }));
   Toggle();
-  generator.MoveMouseTo(gfx::Point(1500, 900));  // leave the strip
+  ASSERT_TRUE(IsPeekOpen());
+  // Neither hover nor pane focus should be holding the strip open now.
+  views::View* page = test_view()->GetContentsView();
+  generator.MoveMouseTo(page->GetBoundsInScreen().CenterPoint());
+  ASSERT_FALSE(region_view()->IsMouseHovered());
+  page->RequestFocus();
+  ASSERT_TRUE(page->HasFocus());
   EXPECT_TRUE(StaysOpen());
 }
 
@@ -391,11 +420,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest,
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsPeekOpen(); }));
   views::Widget* widget = test_view()->GetWidget();
   test_browser_->GetWindow()->Activate();
-  ASSERT_TRUE(base::test::RunUntil([&]() { return widget->IsActive(); }));
+  ASSERT_TRUE(widget->IsActive());
   TabView* tab_view = FindActiveTabView(region_view());
   ASSERT_TRUE(tab_view);
   tab_view->RequestFocus();
   ASSERT_EQ(test_view()->GetFocusManager()->GetFocusedView(), tab_view);
+  ASSERT_TRUE(widget->IsActive());
   BrowserWindowInterface* closing = test_browser_;
   test_browser_ = nullptr;
   chrome::CloseWindow(closing);
@@ -450,14 +480,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripToggleTest, FullscreenEntryUnpins) {
   // Re-park the cursor and use ToggleFullscreenModeAndWait so macOS Spaces
   // transitions settle cleanly under parallel browsertest shards.
   // Clear both live and stored focus: FocusManager::ClearFocus() intentionally
-  // preserves stored_focused_view_, so if a parallel shard deactivated
-  // test_browser_ after Toggle(), entering fullscreen reactivates the window
-  // and restores focus back onto the strip's TabView (keeping expand-on-hover
-  // open via focus even after the pin lock drops).
+  // preserves stored_focused_view_. Restoring focus to the strip during a
+  // fullscreen transition could hold it open even after the pin lock drops.
   CGWarpMouseCursorPosition(CGPointMake(4000, 4000));
   views::FocusManager* focus_manager = test_view()->GetFocusManager();
   focus_manager->ClearFocus();
   focus_manager->SetStoredFocusView(nullptr);
+  // Let macOS handle fullscreen overlays. MockActivationController only
+  // supports top-level widgets.
+  activation_controller_.reset();
   ui_test_utils::ToggleFullscreenModeAndWait(test_browser());
   ASSERT_TRUE(base::test::RunUntil([&]() { return !IsPeekOpen(); }));
   ui_test_utils::ToggleFullscreenModeAndWait(test_browser());

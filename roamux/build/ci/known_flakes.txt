@@ -26,9 +26,5 @@
 # Format:  <Fixture.Case | Fixture.*> | <owner roam-N> | <signature / note>
 # ('*' matches within the test name only; '|' separates exactly three fields; '#' starts a comment.)
 mode: fail
-RoamuxTabStripToggleTest.EscInStripUnpinsEscInPageDoesNot | roam-336 | first-attempt focus-wait timeout (RunUntil on the focused view inside the strip) seen 2026-09-13; not the roam-306 CHECK crash, which roam-306 fixed (patch 0074)
-RoamuxTabStripToggleTest.PinFocusesStrip | roam-336 | same focus-wait timeout as the row above (identical RunUntil on the focused view inside the strip after Toggle), first CI observation PR #348 run 35245701444 attempt 1, 2026-09-17; not the roam-306 CHECK
-RoamuxTabStripToggleTest.HoverPromotionToPin | roam-349 | first-attempt timeout waiting for the hover reveal (RunUntil on IsPeekOpen) under launcher load; seen before and after patch 0074 (roam-306), so not the collection_node_ CHECK; PR #348 five-run record attempt 5, 2026-09-17
 RoamuxShutdownDrainDiagnosticsTest.SequenceIdentityViaRealPostingPath | roam-357 | first attempt TIMED OUT (launcher per-test timeout, no assertion text) and the passing retry took 24-36 s; seen twice (runs 34667832889, 35177259104; 2026-09-12, 2026-09-17), roamux_unittests
 RoamuxTabStripBottomLayoutFlagOffTest.PrefIsInertWhenFlagOff | roam-358 | first attempt TIMED OUT (45 s, no assertion text), retry passed in 1.4 s; seen once (run 35420924029 attempt 4, 2026-09-19)
-RoamuxTabStripToggleTest.FocusedStripTabSurvivesActiveWindowClose | roam-359 | window-activation wait RunUntil(widget->IsActive()) timed out at roamux_tab_strip_toggle_browsertest.mm:389 (~32 s); seen 4 times 2026-09-17..19, all after patch 0074; not roam-336's focused-view wait
