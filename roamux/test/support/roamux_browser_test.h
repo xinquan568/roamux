@@ -24,11 +24,17 @@
 #ifndef ROAMUX_TEST_SUPPORT_ROAMUX_BROWSER_TEST_H_
 #define ROAMUX_TEST_SUPPORT_ROAMUX_BROWSER_TEST_H_
 
+#include <memory>
+#include <string_view>
+
 #include "base/test/scoped_feature_list.h"
 #include "chrome/test/base/in_process_browser_test.h"
 
+class GURL;
+
 namespace content {
 class BrowserContext;
+class URLLoaderInterceptor;
 }  // namespace content
 
 namespace roamux::test {
@@ -96,6 +102,24 @@ class RoamuxBrowserTest : public InProcessBrowserTest {
 
  private:
   base::test::ScopedFeatureList webui_toolbar_disables_;
+};
+
+// PRE_ tests that restore real pages need the same origin in each process.
+// Install the interceptor before browser startup, since session restore can
+// start loading tabs before SetUpOnMainThread().
+class RoamuxSessionRestoreTest : public RoamuxBrowserTest {
+ public:
+  RoamuxSessionRestoreTest();
+  ~RoamuxSessionRestoreTest() override;
+
+ protected:
+  void SetUpOnMainThread() override;
+  void TearDownOnMainThread() override;
+
+  static GURL RestorePage(std::string_view path);
+
+ private:
+  std::unique_ptr<content::URLLoaderInterceptor> interceptor_;
 };
 
 }  // namespace roamux::test

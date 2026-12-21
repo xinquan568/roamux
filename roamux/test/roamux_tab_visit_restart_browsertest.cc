@@ -14,7 +14,6 @@
 #include "base/run_loop.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
-#include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
@@ -23,7 +22,6 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "content/public/test/browser_test.h"
-#include "content/public/test/browser_test_utils.h"
 #include "net/dns/mock_host_resolver.h"
 #include "roamux/browser/tab_visit/settled_visit_journal_factory.h"
 #include "roamux/browser/tab_visit/settled_visit_journal_service.h"
@@ -49,18 +47,11 @@ size_t DistinctNonEmptyUids(const std::vector<tab_visit::VisitRow>& visits) {
   return uids.size();
 }
 
-class RoamuxTabVisitRestartTest : public roamux::test::RoamuxBrowserTest {
+class RoamuxTabVisitRestartTest
+    : public roamux::test::RoamuxSessionRestoreTest {
  public:
   RoamuxTabVisitRestartTest() {
     features_.InitAndEnableFeature(features::kTabVisitNav);
-  }
-
-  void SetUpOnMainThread() override {
-    host_resolver()->AddRule("*", "127.0.0.1");
-    ASSERT_TRUE(embedded_test_server()->Start());
-    SessionStartupPref::SetStartupPref(
-        browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
-    InProcessBrowserTest::SetUpOnMainThread();
   }
 
  protected:
@@ -111,12 +102,12 @@ class RoamuxTabVisitRestartTest : public roamux::test::RoamuxBrowserTest {
 // row is persisted).
 IN_PROC_BROWSER_TEST_F(RoamuxTabVisitRestartTest,
                        PRE_RestartReloadsUidJournal) {
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/title1.html")));
-  ASSERT_TRUE(AddTabAtIndex(1, embedded_test_server()->GetURL("/title2.html"),
-                            ui::PAGE_TRANSITION_TYPED));
-  ASSERT_TRUE(AddTabAtIndex(2, embedded_test_server()->GetURL("/title3.html"),
-                            ui::PAGE_TRANSITION_TYPED));
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), RestorePage("/title1.html")));
+  ASSERT_TRUE(
+      AddTabAtIndex(1, RestorePage("/title2.html"), ui::PAGE_TRANSITION_TYPED));
+  ASSERT_TRUE(
+      AddTabAtIndex(2, RestorePage("/title3.html"), ui::PAGE_TRANSITION_TYPED));
   SettleOnTab(0);
   SettleOnTab(1);
   SettleOnTab(2);
@@ -142,17 +133,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitRestartTest,
 // reload. The NoRestore twin below pins the "no live match -> Back disabled"
 // failure mode.)
 IN_PROC_BROWSER_TEST_F(RoamuxTabVisitRestartTest, RestartReloadsUidJournal) {
-  TabStripModel* tabs = browser()->tab_strip_model();
-  for (int i = 0; i < tabs->count(); ++i) {
-    ASSERT_TRUE(content::WaitForLoadStop(tabs->GetWebContentsAt(i)));
-  }
-
+  // Journal readiness is independent of restored tabs' background loads.
   WaitForJournalLoaded();
 
   // The uid-keyed journal reloaded with its persisted visits, each carrying the
   // v3 durable-uid column.
   const std::vector<tab_visit::VisitRow> visits = ReadJournal();
-  EXPECT_GE(visits.size(), 3u);
+  ASSERT_GE(visits.size(), 3u);
   EXPECT_FALSE(visits.back().tab_uid.empty());
 
   // The tab-state sidecar reloaded with the persisted closed row (keyed by the

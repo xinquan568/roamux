@@ -3,10 +3,11 @@
 // initial URL — the PRODUCER path (capture/edit writes via
 // SessionService::AddTabExtraData), restored across an in-harness restart.
 
-#include "base/test/scoped_feature_list.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/run_loop.h"
+#include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/sessions/session_service.h"
@@ -14,17 +15,20 @@
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "components/sessions/content/session_tab_helper.h"
-#include "content/public/browser/navigation_handle.h"
-#include "content/public/browser/web_contents_observer.h"
-#include "content/public/common/content_features.h"
-#include "net/test/embedded_test_server/controllable_http_response.h"
-#include "net/http/http_status_code.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "net/dns/mock_host_resolver.h"
+#include "net/http/http_status_code.h"
+#include "net/test/embedded_test_server/controllable_http_response.h"
 #include "roamux/browser/tabs/tab_initial_url_helper.h"
 #include "roamux/browser/tabs/tab_uid_tab_helper.h"
 #include "roamux/browser/ui/tabs/edit_initial_url_dialog.h"
@@ -35,22 +39,37 @@ namespace roamux {
 namespace {
 
 // SessionRestore requires a persistent profile; PRE_ seeds it, the twin reads.
-class RoamuxInitialUrlRestoreTest : public roamux::test::RoamuxBrowserTest {
+class RoamuxInitialUrlRestoreTest
+    : public roamux::test::RoamuxSessionRestoreTest {
  public:
   RoamuxInitialUrlRestoreTest() {
     features_.InitAndEnableFeature(features::kInitialUrl);
   }
 
-  void SetUpOnMainThread() override {
-    host_resolver()->AddRule("*", "127.0.0.1");
-    ASSERT_TRUE(embedded_test_server()->Start());
-    // Restore the previous session on the next launch (the PRE_ pair).
-    SessionStartupPref::SetStartupPref(
-        browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
-    InProcessBrowserTest::SetUpOnMainThread();
+ protected:
+  // SessionRestore installs extra data before insertion. Identify the seeded
+  // tab by its session entry, independently of the edited value under test.
+  content::WebContents* FindEditedTab() {
+    TabStripModel* tab_strip = browser()->tab_strip_model();
+    const GURL page = RestorePage("/title1.html");
+    for (int i = 0; i < tab_strip->count(); ++i) {
+      content::WebContents* contents = tab_strip->GetWebContentsAt(i);
+      if (contents->GetLastCommittedURL() == page) {
+        return contents;
+      }
+    }
+    return nullptr;
   }
 
- protected:
+  void CheckRestoredEdit() {
+    content::WebContents* subject = FindEditedTab();
+    ASSERT_TRUE(subject);
+    auto* helper = tabs::TabInitialUrlHelper::FromWebContents(subject);
+    ASSERT_TRUE(helper && helper->has_initial_url());
+    EXPECT_EQ(GURL("https://edited.test/"), helper->initial_url());
+    EXPECT_TRUE(helper->is_user_locked());
+  }
+
   base::test::ScopedFeatureList features_;
 };
 
@@ -58,8 +77,8 @@ class RoamuxInitialUrlRestoreTest : public roamux::test::RoamuxBrowserTest {
 // only holds if the restore path re-persisted under the new tab id.
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
                        PRE_PRE_TwoHopRestartKeepsEditedValue) {
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), RestorePage("/title1.html")));
   content::WebContents* contents =
       browser()->tab_strip_model()->GetActiveWebContents();
   ASSERT_TRUE(
@@ -68,37 +87,32 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
                        PRE_TwoHopRestartKeepsEditedValue) {
-  // First restart: the restore path re-persists on the first navigation.
+  // The deferred write needs a primary main-frame commit. A restored
+  // controller already has a URL even if its tab has never loaded. Bring
+  // only the subject forward and check the live frame for the actual commit.
+  content::WebContents* subject = FindEditedTab();
+  ASSERT_TRUE(subject);
   TabStripModel* tab_strip = browser()->tab_strip_model();
-  for (int i = 0; i < tab_strip->count(); ++i) {
-    ASSERT_TRUE(content::WaitForLoadStop(tab_strip->GetWebContentsAt(i)));
-  }
+  tab_strip->ActivateTabAt(tab_strip->GetIndexOfWebContents(subject));
+  subject->GetController().LoadIfNecessary();
+  const GURL page = RestorePage("/title1.html");
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return subject->GetPrimaryMainFrame()->GetLastCommittedURL() == page;
+  }));
+  ASSERT_FALSE(subject->GetPrimaryMainFrame()->IsErrorDocument());
+  CheckRestoredEdit();
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
                        TwoHopRestartKeepsEditedValue) {
-  // Second restart: the value is still present, proving the re-persist held.
-  TabStripModel* tab_strip = browser()->tab_strip_model();
-  tabs::TabInitialUrlHelper* helper = nullptr;
-  for (int i = 0; i < tab_strip->count(); ++i) {
-    ASSERT_TRUE(content::WaitForLoadStop(tab_strip->GetWebContentsAt(i)));
-    tabs::TabInitialUrlHelper* candidate =
-        tabs::TabInitialUrlHelper::FromWebContents(
-            tab_strip->GetWebContentsAt(i));
-    if (candidate && candidate->has_initial_url()) {
-      helper = candidate;
-      break;
-    }
-  }
-  ASSERT_NE(nullptr, helper) << "the edited value did not survive two restarts";
-  EXPECT_EQ(GURL("https://edited.test/"), helper->initial_url());
-  EXPECT_TRUE(helper->is_user_locked());
+  // Second restart: the value survived under the new tab id.
+  CheckRestoredEdit();
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
                        PRE_RestartRestoresEditedValue) {
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), RestorePage("/title1.html")));
   content::WebContents* contents =
       browser()->tab_strip_model()->GetActiveWebContents();
   // Edit (locks) — exercises the SessionService producer write.
@@ -110,27 +124,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
                        RestartRestoresEditedValue) {
-  // The browser was restarted with the previous session restored; the restored
-  // tab joins the fresh startup tab, so scan for the one carrying our helper.
-  TabStripModel* tab_strip = browser()->tab_strip_model();
-  tabs::TabInitialUrlHelper* helper = nullptr;
-  for (int i = 0; i < tab_strip->count(); ++i) {
-    ASSERT_TRUE(content::WaitForLoadStop(tab_strip->GetWebContentsAt(i)));
-    tabs::TabInitialUrlHelper* candidate =
-        tabs::TabInitialUrlHelper::FromWebContents(
-            tab_strip->GetWebContentsAt(i));
-    if (candidate && candidate->has_initial_url()) {
-      helper = candidate;
-      break;
-    }
-  }
-  // The producer write (edit) persisted through the session service and the
-  // restore consumer pre-armed it before the restore navigation (§4.7).
-  ASSERT_NE(nullptr, helper) << "no restored tab carried the initial URL";
-  EXPECT_EQ(GURL("https://edited.test/"), helper->initial_url());
-  EXPECT_TRUE(helper->is_user_locked());
+  CheckRestoredEdit();
 }
-
 
 // ---------------------------------------------------------------------------
 // roam-320: a session-log REBUILD must not erase the initial URL.
@@ -155,9 +150,8 @@ void ForceSessionRebuild(Profile* profile) {
 
 // The subject must be located by an identifier INDEPENDENT of the value under
 // test — a tab that still holds a stale value would otherwise be mistaken for a
-// survivor — and the expected value must cross processes durably, because the
-// embedded test server picks a fresh port per process. Both ride the profile
-// directory, which survives from a PRE_ test to its twin.
+// survivor. Both the uid and the captured value ride the profile directory,
+// which survives from a PRE_ test to its twin.
 base::FilePath CrossProcessPath(BrowserWindowInterface* browser,
                                 const char* name) {
   return browser->GetProfile()->GetPath().AppendASCII(name);
@@ -201,7 +195,6 @@ tabs::TabInitialUrlHelper* FindRecordedSubject(
   TabStripModel* tab_strip = browser->GetTabStripModel();
   for (int i = 0; i < tab_strip->count(); ++i) {
     content::WebContents* contents = tab_strip->GetWebContentsAt(i);
-    EXPECT_TRUE(content::WaitForLoadStop(contents));
     tabs::TabUidTabHelper* uid_helper =
         tabs::TabUidTabHelper::FromWebContents(contents);
     if (uid_helper && uid_helper->uid() == uid) {
@@ -213,19 +206,21 @@ tabs::TabInitialUrlHelper* FindRecordedSubject(
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
                        PRE_RebuildKeepsCapturedInitialUrl) {
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), RestorePage("/title1.html")));
   content::WebContents* contents =
       browser()->tab_strip_model()->GetActiveWebContents();
   tabs::TabInitialUrlHelper* helper =
       tabs::TabInitialUrlHelper::FromWebContents(contents);
   ASSERT_TRUE(helper && helper->has_initial_url());
   const GURL captured = helper->initial_url();
+  ASSERT_EQ(RestorePage("/title1.html"), captured);
 
   // Move on, so the tab's CURRENT page differs from its initial URL: that is
   // what a relaunch wrongly captures once the extra data is gone.
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/title2.html")));
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), RestorePage("/title2.html")));
+  ASSERT_EQ(RestorePage("/title2.html"), contents->GetLastCommittedURL());
   ASSERT_EQ(captured, helper->initial_url());
   RecordSubject(browser(), contents);
 
@@ -234,8 +229,6 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
                        RebuildKeepsCapturedInitialUrl) {
-  // The expected URL is the one recorded before the restart: this process's
-  // test server listens on a different port.
   const std::string expected = ReadCrossProcess(browser(), "roam320-expected-url");
   tabs::TabInitialUrlHelper* helper = FindRecordedSubject(browser());
   ASSERT_NE(nullptr, helper) << "the rebuild erased the initial URL";
@@ -244,8 +237,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRestoreTest,
                        PRE_RebuildKeepsEditedLockedValue) {
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), RestorePage("/title1.html")));
   content::WebContents* contents =
       browser()->tab_strip_model()->GetActiveWebContents();
   ASSERT_TRUE(
@@ -286,10 +279,10 @@ class RoamuxInitialUrlRebuildDiscardTest : public RoamuxInitialUrlRestoreTest {
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlRebuildDiscardTest,
                        PRE_RebuildAfterReplacementDiscardKeepsValue) {
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/title1.html")));
-  ASSERT_TRUE(AddTabAtIndex(1, embedded_test_server()->GetURL("/title1.html"),
-                            ui::PAGE_TRANSITION_TYPED));
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), RestorePage("/title1.html")));
+  ASSERT_TRUE(
+      AddTabAtIndex(1, RestorePage("/title1.html"), ui::PAGE_TRANSITION_TYPED));
   TabStripModel* tab_strip = browser()->tab_strip_model();
   content::WebContents* before = tab_strip->GetWebContentsAt(1);
   ASSERT_TRUE(
