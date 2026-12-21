@@ -12,7 +12,6 @@
 #include "base/run_loop.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/test/scoped_feature_list.h"
-#include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
@@ -24,7 +23,6 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/sessions/core/session_id.h"
-#include "net/dns/mock_host_resolver.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -147,22 +145,25 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabUidTest, OtrIsIsolatedAndUnpersisted) {
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxTabUidTest, DiscardKeepsTheSameUid) {
-  // A background tab (the active tab cannot be discarded).
-  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
-      browser(), GURL("about:blank"), WindowOpenDisposition::kNewBackgroundTab,
-      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
-  ASSERT_EQ(2, browser()->tab_strip_model()->count());
-  const std::string uid = UidOfTabAt(1);
+  // Background the already-loaded startup tab. Only the new foreground
+  // tab's insertion matters, so no background navigation needs to finish.
+  TabStripModel* tab_strip = browser()->tab_strip_model();
+  ASSERT_EQ(1, tab_strip->count());
+  const std::string uid = UidOfTabAt(0);
   ASSERT_FALSE(uid.empty());
+  chrome::AddTabAt(browser(), GURL("about:blank"), 1, /*foreground=*/true);
+  ASSERT_EQ(2, tab_strip->count());
+  ASSERT_EQ(1, tab_strip->active_index());
+  ASSERT_EQ(uid, UidOfTabAt(0));
 
-  // Drive the canonical discard flow — the same live tab gets replacement
-  // contents; identity must survive without a re-stamp.
+  // Identity must survive both in-place and replacement discard.
   TabListInterface* tab_list = TabListInterface::From(browser());
   ASSERT_NE(nullptr, tab_list);
-  ASSERT_NE(nullptr, tab_list->DiscardTab(tab_list->GetTab(1)->GetHandle()));
+  ASSERT_NE(nullptr, tab_list->DiscardTab(tab_list->GetTab(0)->GetHandle()));
+  ASSERT_TRUE(tab_strip->GetWebContentsAt(0)->WasDiscarded());
   base::RunLoop().RunUntilIdle();
 
-  EXPECT_EQ(uid, UidOfTabAt(1));
+  EXPECT_EQ(uid, UidOfTabAt(0));
   EXPECT_TRUE(service()->IsLive(uid));
 }
 
@@ -213,18 +214,10 @@ void ForceSessionRebuildForUidTest(Profile* profile) {
 // durably: it is written under the PRE_-shared user-data directory, not a
 // per-process temp dir and not a member.
 // ---------------------------------------------------------------------------
-class RoamuxTabUidRebuildTest : public roamux::test::RoamuxBrowserTest {
+class RoamuxTabUidRebuildTest : public roamux::test::RoamuxSessionRestoreTest {
  public:
   RoamuxTabUidRebuildTest() {
     features_.InitAndEnableFeature(features::kInitialUrl);
-  }
-
-  void SetUpOnMainThread() override {
-    host_resolver()->AddRule("*", "127.0.0.1");
-    ASSERT_TRUE(embedded_test_server()->Start());
-    SessionStartupPref::SetStartupPref(
-        browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
-    InProcessBrowserTest::SetUpOnMainThread();
   }
 
  protected:
@@ -250,8 +243,8 @@ class RoamuxTabUidRebuildTest : public roamux::test::RoamuxBrowserTest {
 };
 
 IN_PROC_BROWSER_TEST_F(RoamuxTabUidRebuildTest, PRE_RebuildKeepsTabUid) {
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), RestorePage("/title1.html")));
   content::WebContents* contents =
       browser()->tab_strip_model()->GetActiveWebContents();
   tabs::TabUidTabHelper* helper =
@@ -283,12 +276,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabUidRebuildTest, RebuildKeepsTabUid) {
   const std::string expected = ReadExpectedUid();
   ASSERT_FALSE(expected.empty());
 
+  // The helper adopts the pending session uid at attach, before page load.
   bool found = false;
   for (int i = 0; i < tab_strip->count(); ++i) {
-    ASSERT_TRUE(content::WaitForLoadStop(tab_strip->GetWebContentsAt(i)));
     tabs::TabUidTabHelper* helper =
         tabs::TabUidTabHelper::FromWebContents(tab_strip->GetWebContentsAt(i));
     if (helper && helper->uid() == expected) {
+      EXPECT_EQ(RestorePage("/title1.html"),
+                tab_strip->GetWebContentsAt(i)->GetLastCommittedURL());
       found = true;
       break;
     }

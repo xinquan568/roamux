@@ -3,8 +3,12 @@
 
 #include "base/command_line.h"
 #include "chrome/browser/feedback/feedback_uploader_factory_chrome.h"
+#include "chrome/browser/prefs/session_startup_pref.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/keyed_service/content/browser_context_keyed_service_factory.h"
 #include "components/variations/variations_switches.h"
+#include "content/public/test/url_loader_interceptor.h"
+#include "url/gurl.h"
 
 namespace roamux::test {
 
@@ -36,6 +40,30 @@ void RoamuxBrowserTest::SetUpBrowserContextKeyedServices(
     content::BrowserContext* context) {
   InProcessBrowserTest::SetUpBrowserContextKeyedServices(context);
   SuppressFeedbackUploaderForTesting(context);
+}
+
+RoamuxSessionRestoreTest::RoamuxSessionRestoreTest()
+    : interceptor_(
+          content::URLLoaderInterceptor::ServeFilesFromDirectoryAtOrigin(
+              "chrome/test/data",
+              RestorePage("/"))) {}
+
+RoamuxSessionRestoreTest::~RoamuxSessionRestoreTest() = default;
+
+void RoamuxSessionRestoreTest::SetUpOnMainThread() {
+  RoamuxBrowserTest::SetUpOnMainThread();
+  SessionStartupPref::SetStartupPref(
+      browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
+}
+
+void RoamuxSessionRestoreTest::TearDownOnMainThread() {
+  interceptor_.reset();
+  RoamuxBrowserTest::TearDownOnMainThread();
+}
+
+// static
+GURL RoamuxSessionRestoreTest::RestorePage(std::string_view path) {
+  return GURL("https://restore.test/").Resolve(path);
 }
 
 }  // namespace roamux::test
