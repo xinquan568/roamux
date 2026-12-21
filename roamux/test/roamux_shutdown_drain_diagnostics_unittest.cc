@@ -99,15 +99,19 @@ TEST(RoamuxShutdownDrainDiagnosticsTest, SequenceIdentityViaRealPostingPath) {
   auto owned_tracker = std::make_unique<TaskTracker>();
   owned_tracker->set_retain_block_shutdown_identity_for_testing(true);
   TaskTracker *tracker = owned_tracker.get();
+  // Match TaskEnvironment::CreateThreadPool(): keep the BEST_EFFORT task
+  // priority, but run workers at normal OS priority so FlushForTesting()
+  // doesn't wait on a starved background worker under load.
   auto pool = std::make_unique<base::internal::ThreadPoolImpl>(
-      "RoamuxShutdownDrainTest", std::move(owned_tracker));
+      "RoamuxShutdownDrainTest", std::move(owned_tracker),
+      /*use_background_threads=*/false);
 
   // Priority is EXPLICIT: unspecified-priority traits inherit the posting
   // thread's ambient priority, which differs between local and CI launchers.
   auto task_runner = pool->CreateSequencedTaskRunner(
       {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
        base::TaskShutdownBehavior::BLOCK_SHUTDOWN});
-  task_runner->PostTask(FROM_HERE, base::DoNothing());
+  EXPECT_TRUE(task_runner->PostTask(FROM_HERE, base::DoNothing()));
 
   const std::string queued =
       tracker->DescribeIncompleteBlockShutdownTaskSourcesForTesting();

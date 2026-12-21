@@ -262,6 +262,18 @@ class SummaryStateTest(Case):
 
 
 class LedgerTest(Case):
+    def test_zero_rows_in_fail_mode_accepts_clean_run_and_rejects_retry(self):
+        self.ledger.write_text("mode: fail\n")
+        self.all_clean()
+        rc, out, md = self.run_report()
+        self.assertEqual(0, rc, out)
+        self.assertIn("(0 rows)", md)
+
+        self.write("roamux_unittests", summary({FLAKY: [attempt("TIMEOUT"), attempt()]}))
+        rc, out, _ = self.run_report()
+        self.assertEqual(1, rc, out)
+        self.assertIn(f"::error::roamux_unittests: {FLAKY}", out)
+
     def _bad(self, text, needle):
         self.all_clean()
         self.ledger.write_text(text)
@@ -328,15 +340,13 @@ class LedgerTest(Case):
 
 
 class RealLedgerTest(unittest.TestCase):
-    """roam-308: the committed ledger enforces. After the seeding-window sweep every name that retries on current code has an
-    owned row, so the ledger runs in fail mode; a silent revert to warn must fail here, not go unnoticed on tier-2."""
+    """roam-308: the committed ledger must enforce fail mode even when all owned rows have closed."""
 
     LEDGER = pathlib.Path(flake_report.__file__).with_name("known_flakes.txt")
 
     def test_committed_ledger_parses_and_is_in_fail_mode(self):
-        mode, rows = flake_report.parse_ledger(self.LEDGER.read_text())
+        mode, _ = flake_report.parse_ledger(self.LEDGER.read_text())
         self.assertEqual("fail", mode)
-        self.assertTrue(rows, "fail mode with no rows would be legal, but the sweep recorded owned rows")
 
 
 if __name__ == "__main__":
