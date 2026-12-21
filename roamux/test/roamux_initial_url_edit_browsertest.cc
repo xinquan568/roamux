@@ -312,8 +312,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlEditTest,
   const GURL eligible_url = embedded_test_server()->GetURL("/title1.html");
   ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
       browser(), eligible_url,
-      WindowOpenDisposition::kNewBackgroundTab,
+      WindowOpenDisposition::kNewForegroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  // Foreground loading avoids macOS background-renderer starvation in parallel runs.
+  browser()->tab_strip_model()->ActivateTabAt(0);
   content::WebContents* other =
       browser()->tab_strip_model()->GetWebContentsAt(1);
   tabs::TabInitialUrlHelper::MaybeCreateForWebContents(other);
