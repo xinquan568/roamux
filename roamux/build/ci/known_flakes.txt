@@ -26,5 +26,3 @@
 # Format:  <Fixture.Case | Fixture.*> | <owner roam-N> | <signature / note>
 # ('*' matches within the test name only; '|' separates exactly three fields; '#' starts a comment.)
 mode: fail
-RoamuxShutdownDrainDiagnosticsTest.SequenceIdentityViaRealPostingPath | roam-357 | first attempt TIMED OUT (launcher per-test timeout, no assertion text) and the passing retry took 24-36 s; seen twice (runs 34667832889, 35177259104; 2026-09-12, 2026-09-17), roamux_unittests
-RoamuxTabStripBottomLayoutFlagOffTest.PrefIsInertWhenFlagOff | roam-358 | first attempt TIMED OUT (45 s, no assertion text), retry passed in 1.4 s; seen once (run 35420924029 attempt 4, 2026-09-19)

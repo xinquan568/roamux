@@ -394,14 +394,14 @@ class RoamuxInitialUrlUnloadedRestoreTest
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlUnloadedRestoreTest,
                        PRE_PRE_RestoredButUnloadedTabSurvivesRebuild) {
-  // Seed: a background tab on the controllable page, completed here so it
+  // Seed: a foreground tab on the controllable page, completed here so it
   // commits and becomes a restorable tab; then an EDIT gives it a locked value
   // distinct from its own URL.
   // Must NOT wait for the load here: the response is only completed below, so
   // waiting would deadlock the seeding process.
   ui_test_utils::NavigateToURLWithDisposition(
       browser(), embedded_test_server()->GetURL(kSubjectPath),
-      WindowOpenDisposition::kNewBackgroundTab,
+      WindowOpenDisposition::kNewForegroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_TAB);
   hung_->WaitForRequest();
   hung_->Send(net::HTTP_OK, "text/html", "<html><body>subject</body></html>");
@@ -414,6 +414,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlUnloadedRestoreTest,
       subject, "https://unloaded-subject.test/"));
   ASSERT_TRUE(
       tabs::TabInitialUrlHelper::FromWebContents(subject)->is_user_locked());
+  // Leave the subject in the background so the next PRE_ process restores it
+  // as an unloaded background tab.
+  browser()->tab_strip_model()->ActivateTabAt(0);
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlUnloadedRestoreTest,
