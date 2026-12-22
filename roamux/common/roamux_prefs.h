@@ -23,6 +23,9 @@ inline constexpr char kSigninOptionalEntryPoint[] =
     "roamux.signin.optional_entry_point_enabled";  // E5 (Q(i3)-C, default off)
 inline constexpr char kShortcutBindings[] =
     "roamux.shortcuts";  // E2/E4 (§4.3 rebinds; dict command-key -> chord)
+// Present only while we have a user-layer WebRTC setting to restore.
+inline constexpr char kWebRtcIpHandlingBackup[] =
+    "roamux.proxy.webrtc_ip_handling_backup";
 
 // roam-213: external-open routing. LOCAL STATE prefs (browser-global — they
 // select between profiles, so they cannot live in profile prefs). Mode enum:

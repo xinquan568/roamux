@@ -22,6 +22,7 @@ void RegisterProfilePrefs(PrefRegistrySimple* registry) {
                                 false);  // default: sign-in surfaces suppressed
   registry->RegisterDictionaryPref(
       kShortcutBindings);  // §4.3: user rebinds; empty = defaults
+  registry->RegisterDictionaryPref(kWebRtcIpHandlingBackup);
 }
 
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {

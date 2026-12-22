@@ -27,9 +27,11 @@
 #include "chrome/browser/profiles/profile_keyed_service_factory.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/renderer_preferences_util.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/login/login_handler.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/keyed_service/core/service_access_type.h"
 #include "components/enterprise/browser/enterprise_switches.h"
@@ -66,10 +68,15 @@
 #include "services/network/public/mojom/clear_data_filter.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
+#include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "url/gurl.h"
 
 namespace roamux {
 namespace {
+
+using ::prefs::kWebRTCIPHandlingPolicy;
+using WebRtcPolicy = blink::mojom::WebRtcIpHandlingPolicy;
 
 constexpr char kProxyMarker[] = "served-by-the-test-proxy";
 constexpr char kOriginMarker[] = "served-by-the-origin-directly";
@@ -300,6 +307,28 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
             test_web_ui.call_data().back()->function_name());
   EXPECT_EQ("roamux-proxy-state-changed",
             test_web_ui.call_data().back()->arg1()->GetString());
+}
+
+IN_PROC_BROWSER_TEST_F(RoamuxProxyHandlerTest,
+                       WebRtcExternalChangeDoesNotInvalidateDiagnostics) {
+  prefs()->ClearPref(kWebRTCIPHandlingPolicy);
+  content::TestWebUI ui;
+  ui.set_web_contents(browser()->tab_strip_model()->GetActiveWebContents());
+  ExposedProxyHandler handler(browser()->GetProfile());
+  handler.set_web_ui(&ui);
+  handler.AllowJavascriptForTesting();
+  const auto initial = handler.GetStateForTesting();
+  ASSERT_TRUE(initial.FindDict("webRtc"));
+  EXPECT_EQ("default", Str(*initial.FindDict("webRtc"), "owner"));
+  const int generation = handler.ConfigGenerationForTesting();
+  prefs()->SetString(kWebRTCIPHandlingPolicy,
+                     blink::kWebRTCIPHandlingDisableNonProxiedUdp);
+  ASSERT_FALSE(ui.call_data().empty());
+  const auto& call = ui.call_data().back();
+  EXPECT_EQ("roamux-proxy-webrtc-changed", call->arg1()->GetString());
+  EXPECT_EQ("user", Str(call->arg2()->GetDict(), "owner"));
+  EXPECT_TRUE(Flag(call->arg2()->GetDict(), "enabled", false));
+  EXPECT_EQ(generation, handler.ConfigGenerationForTesting());
 }
 
 // A rule in the engine's own schema ("DestinationMatchers"/"ProxyList"), with
@@ -1249,7 +1278,83 @@ class RoamuxProxySectionDomTest : public RoamuxProxyHandlerTest {
   base::DictValue StoredConfig() {
     return prefs()->GetDict(proxy_config::prefs::kProxy).Clone();
   }
+
+  WebRtcPolicy RendererWebRtcPolicy() {
+    blink::RendererPreferences renderer;
+    renderer_preferences_util::UpdateFromSystemSettings(&renderer,
+                                                        browser()->GetProfile());
+    return renderer.webrtc_ip_handling_policy;
+  }
 };
+
+IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
+                       WebRtcDefaultOffAndRestoresAbsentUserPref) {
+  prefs()->ClearPref(kWebRTCIPHandlingPolicy);
+  auto* page = NavigateToSystemSettings();
+  ASSERT_EQ("ok", content::EvalJs(page, InSectionScript(R"(
+      const box = $('roamuxProxyWebRtc');
+      if (box.checked || box.disabled) return 'wrong-default';
+      $('roamuxProxyHost').value = 'draft.example';
+      box.click();
+      if (!await waitUntil(() => box.checked)) return 'not-checked';
+      return $('roamuxProxyHost').value === 'draft.example' ? 'ok' : 'lost-draft';
+  )")));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return prefs()->GetString(kWebRTCIPHandlingPolicy) ==
+           blink::kWebRTCIPHandlingDisableNonProxiedUdp;
+  }));
+  EXPECT_EQ(WebRtcPolicy::kDisableNonProxiedUdp, RendererWebRtcPolicy());
+  EXPECT_FALSE(HasUserProxyValue(browser()->GetProfile()));
+  ASSERT_EQ(true, content::EvalJs(page, InSectionScript(R"(
+      const box = $('roamuxProxyWebRtc');
+      box.click();
+      return waitUntil(() => !box.checked);
+  )")));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !prefs()->GetUserPrefValue(kWebRTCIPHandlingPolicy); }));
+  EXPECT_EQ(WebRtcPolicy::kDefault, RendererWebRtcPolicy());
+  EXPECT_FALSE(HasUserProxyValue(browser()->GetProfile()));
+}
+
+IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
+                       WebRtcSurvivesModeChangesAndRestoresPriorUserValue) {
+  prefs()->SetString(kWebRTCIPHandlingPolicy,
+                     blink::kWebRTCIPHandlingDefaultPublicInterfaceOnly);
+  auto handler = MakeHandler(browser()->GetProfile());
+  const auto manual = ManualFields("proxy.example", "8080");
+  ASSERT_TRUE(handler->SetForTesting(manual).empty());
+  auto* page = NavigateToSystemSettings();
+  ASSERT_EQ(true, content::EvalJs(page, InSectionScript(R"(
+      const box = $('roamuxProxyWebRtc');
+      box.click();
+      return waitUntil(() => box.checked);
+  )")));
+  ASSERT_EQ(WebRtcPolicy::kDisableNonProxiedUdp, RendererWebRtcPolicy());
+  for (const char* mode : {"system", "direct", "manual"}) {
+    SCOPED_TRACE(mode);
+    auto fields = manual.Clone();
+    fields.Set("mode", mode);
+    ASSERT_TRUE(handler->SetForTesting(fields).empty());
+    ASSERT_EQ(true, content::EvalJs(page, InSectionScript(base::StringPrintf(R"(
+        if (!await waitUntil(() => $('roamuxProxyMode').value === '%s'))
+          return false;
+        return $('roamuxProxyWebRtc').checked;
+    )", mode))));
+    EXPECT_EQ(blink::kWebRTCIPHandlingDisableNonProxiedUdp,
+              prefs()->GetString(kWebRTCIPHandlingPolicy));
+  }
+  ASSERT_EQ(true, content::EvalJs(page, InSectionScript(R"(
+      const box = $('roamuxProxyWebRtc');
+      box.click();
+      return waitUntil(() => !box.checked);
+  )")));
+  const auto* user = prefs()->GetUserPrefValue(kWebRTCIPHandlingPolicy);
+  ASSERT_TRUE(user);
+  EXPECT_EQ(blink::kWebRTCIPHandlingDefaultPublicInterfaceOnly,
+            user->GetString());
+  EXPECT_EQ(WebRtcPolicy::kDefaultPublicInterfaceOnly, RendererWebRtcPolicy());
+  EXPECT_EQ("manual", Str(handler->GetStateForTesting(), "mode"));
+}
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
                        SectionIsPresentWithTheFlagOn) {
@@ -1541,6 +1646,51 @@ class RoamuxProxySectionPolicyDomTest : public RoamuxProxySectionDomTest {
  protected:
   testing::NiceMock<policy::MockConfigurationPolicyProvider> policy_provider_;
 };
+
+IN_PROC_BROWSER_TEST_F(RoamuxProxySectionPolicyDomTest,
+                       WebRtcTracksExtensionAndPolicyWhilePageIsOpen) {
+  prefs()->ClearPref(kWebRTCIPHandlingPolicy);
+  auto* page = NavigateToSystemSettings();
+  ASSERT_EQ(false, content::EvalJs(page, InSectionScript(
+      "return $('roamuxProxyWebRtc').disabled;")));
+  constexpr char kExtensionId[] = "abcdefghijklmnopabcdefghijklmnop";
+  auto* map =
+      ExtensionPrefValueMapFactory::GetForBrowserContext(browser()->GetProfile());
+  ASSERT_TRUE(map);
+  map->RegisterExtension(kExtensionId, base::Time::Now(), /*is_enabled=*/true,
+                         /*is_incognito_enabled=*/false);
+  constexpr auto scope = ExtensionPrefValueMap::ChromeSettingScope::kRegular;
+  map->SetExtensionPref(
+      kExtensionId, kWebRTCIPHandlingPolicy, scope,
+      base::Value(blink::kWebRTCIPHandlingDisableNonProxiedUdp));
+  ASSERT_EQ(true, content::EvalJs(page, InSectionScript(R"(
+      const box = $('roamuxProxyWebRtc');
+      return waitUntil(() => box.disabled && box.checked &&
+          text('roamuxProxyWebRtcOwner').includes('extension'));
+  )")));
+  EXPECT_EQ(WebRtcPolicy::kDisableNonProxiedUdp, RendererWebRtcPolicy());
+
+  policy::PolicyMap policies;
+  policies.Set(policy::key::kWebRtcIPHandling, policy::POLICY_LEVEL_MANDATORY,
+               policy::POLICY_SCOPE_USER, policy::POLICY_SOURCE_CLOUD,
+               base::Value(blink::kWebRTCIPHandlingDefault), nullptr);
+  policy_provider_.UpdateChromePolicy(policies);
+  ASSERT_EQ(true, content::EvalJs(page, InSectionScript(R"(
+      const box = $('roamuxProxyWebRtc');
+      return waitUntil(() => box.disabled && !box.checked &&
+          text('roamuxProxyWebRtcOwner').includes('organization') &&
+          !$('roamuxProxyMode').disabled);
+  )")));
+  EXPECT_EQ(WebRtcPolicy::kDefault, RendererWebRtcPolicy());
+  map->RemoveExtensionPref(kExtensionId, kWebRTCIPHandlingPolicy, scope);
+  policy_provider_.UpdateChromePolicy(policy::PolicyMap());
+  EXPECT_EQ(true, content::EvalJs(page, InSectionScript(R"(
+      const box = $('roamuxProxyWebRtc');
+      return waitUntil(() => !box.disabled && !box.checked &&
+          !text('roamuxProxyWebRtcOwner'));
+  )")));
+  EXPECT_FALSE(prefs()->GetUserPrefValue(kWebRTCIPHandlingPolicy));
+}
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxySectionPolicyDomTest,
                        PolicyDisablesTheControlsButNotReset) {

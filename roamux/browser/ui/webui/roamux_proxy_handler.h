@@ -71,6 +71,9 @@ class RoamuxProxyHandler : public settings::SettingsPageUIHandler,
   void HandleCancelDiagnostics(const base::ListValue& args);
   void HandleSet(const base::ListValue& args);
   void HandleReset(const base::ListValue& args);
+  void HandleSetWebRtc(const base::ListValue& args);
+  base::DictValue WebRtcState() const;
+  void OnWebRtcPrefChanged();
 
   // The state the page renders: the stored configuration plus who actually
   // controls routing.

@@ -31,7 +31,10 @@
 # controls. Nothing is fetched when the page opens — only when Run is pressed. No new component file
 # and no new web_component_files entry; the flag row still lives in 0073, which stays untouched.
 #
-# Regression: roamux_unittests ProxyConfigBuilderTest.*, ProxyDiagnosticsTest.*, ProxyPrefVsBaseTest.*;
+# roam-325 adds the independent WebRTC opt-in and its control attribution here. The handler
+# owns the pref bridge and restoration, with no settings_private allowlist change.
+#
+# Regression: roamux_unittests WebRtcIpHandlingTest.*, ProxyConfigBuilderTest.*, ProxyDiagnosticsTest.*, ProxyPrefVsBaseTest.*;
 # roamux_browsertests RoamuxProxy*Test.* (handler guards, routing/precedence, the settings DOM, and
 # the diagnostics readouts).
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
@@ -74,10 +77,10 @@ index 59d2b00..9644215 100644
  
 diff --git a/chrome/browser/resources/settings/system_page/roamux_proxy_section.html b/chrome/browser/resources/settings/system_page/roamux_proxy_section.html
 new file mode 100644
-index 0000000..8a5035c
+index 0000000..e424848
 --- /dev/null
 +++ b/chrome/browser/resources/settings/system_page/roamux_proxy_section.html
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,141 @@
 +<!-- SPDX-License-Identifier: Apache-2.0 -->
 +<!-- Roamux (roam-323): the per-profile proxy section. Thin by design: it renders the state the
 +     browser reports and submits raw fields, because every validation and precedence rule is
@@ -166,6 +169,19 @@ index 0000000..8a5035c
 +  [[generalError_(errorField_, errorReason_)]]
 +</div>
 +<div class="cr-row continuation secondary">$i18n{roamuxProxyAuthNote}</div>
++<div class="cr-row continuation">
++  <div class="flex cr-padded-text">
++    <cr-checkbox id="roamuxProxyWebRtc" checked="[[webRtc_.enabled]]"
++        disabled="[[!webRtc_.canEdit]]" on-change="onWebRtcChange_"
++        aria-description="$i18n{roamuxProxyWebRtcDescription}">
++      $i18n{roamuxProxyWebRtc}
++    </cr-checkbox>
++    <div class="secondary">$i18n{roamuxProxyWebRtcDescription}</div>
++    <div class="secondary" id="roamuxProxyWebRtcOwner" aria-live="polite">
++      [[webRtcOwnerLabel_(webRtc_.owner)]]
++    </div>
++  </div>
++</div>
 +<!-- Roamux (roam-324): diagnostics. TWO readouts, never merged into one verdict, and never a claim
 +     about observed egress: "resolved proxy list" is what this profile's configuration selects for a
 +     URL, "test request result" is what one real request through it did. Nothing is fetched when the
@@ -208,10 +224,10 @@ index 0000000..8a5035c
 +</div>
 diff --git a/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts b/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts
 new file mode 100644
-index 0000000..f906036
+index 0000000..809fd4e
 --- /dev/null
 +++ b/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts
-@@ -0,0 +1,490 @@
+@@ -0,0 +1,522 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Roamux (roam-323). Roamux-authored source living in the upstream resources tree (patch 0076
 +// carries it), so it takes the Roamux license header rather than Chromium's.
@@ -240,7 +256,13 @@ index 0000000..f906036
 +
 +import {getTemplate} from './roamux_proxy_section.html.js';
 +
++interface WebRtcState {
++  enabled: boolean;
++  canEdit: boolean;
++  owner: string;
++}
 +interface ProxyState {
++  webRtc: WebRtcState;
 +  mode: string;
 +  scheme?: string;
 +  host?: string;
@@ -334,6 +356,7 @@ index 0000000..f906036
 +    roamuxProxyPort: CrInputElement,
 +    roamuxProxyBypass: CrInputElement,
 +    roamuxProxyPacUrl: CrInputElement,
++    roamuxProxyWebRtc: CrCheckboxElement,
 +    roamuxProxyPacMandatory: CrCheckboxElement,
 +    roamuxProxyDiagUrl: CrInputElement,
 +  };
@@ -352,6 +375,7 @@ index 0000000..f906036
 +
 +  static get properties() {
 +    return {
++      webRtc_: Object,
 +      state_: Object,
 +      form_: Object,
 +      // The selector the user is looking at, which is not yet a stored value: manual and PAC wait
@@ -371,6 +395,7 @@ index 0000000..f906036
 +    };
 +  }
 +
++  declare private webRtc_: WebRtcState;
 +  declare private state_: ProxyState;
 +  declare private form_: ProxyForm;
 +  declare private mode_: string;
@@ -403,6 +428,9 @@ index 0000000..f906036
 +    this.addWebUiListener(
 +        'roamux-proxy-state-changed',
 +        (state: ProxyState) => this.onState_(state));
++    this.addWebUiListener(
++        'roamux-proxy-webrtc-changed',
++        (state: WebRtcState) => this.webRtc_ = state);
 +    sendWithPromise<ProxyState>('roamuxProxyGetState')
 +        .then(state => this.onState_(state));
 +    // A configuration change invalidates a displayed result; the event names the
@@ -426,6 +454,7 @@ index 0000000..f906036
 +  }
 +
 +  private onState_(state: ProxyState) {
++    this.webRtc_ = state.webRtc;
 +    this.state_ = state;
 +    this.mode_ = state.mode;
 +    // Every control is populated from the browser's answer. Reopening the page — or an external
@@ -463,6 +492,25 @@ index 0000000..f906036
 +    return mode === 'pac';
 +  }
 +
++  private async onWebRtcChange_(event: CustomEvent<boolean>) {
++    // Keep the browser authoritative even if a policy won the race.
++    this.$.roamuxProxyWebRtc.checked = this.webRtc_.enabled;
++    this.webRtc_ = await sendWithPromise<WebRtcState>(
++        'roamuxProxySetWebRtc', event.detail);
++  }
++
++  private webRtcOwnerLabel_(owner: string): string {
++    switch (owner) {
++      case 'policy':
++        return loadTimeData.getString('roamuxProxyWebRtcPolicy');
++      case 'extension':
++        return loadTimeData.getString('roamuxProxyWebRtcExtension');
++      case 'command_line':
++        return loadTimeData.getString('roamuxProxyWebRtcCommandLine');
++      default:
++        return '';
++    }
++  }
 +  /** What actually controls routing — never a guess from pref metadata alone. */
 +  private ownerLabel_(state: ProxyState): string {
 +    if (!state) {
@@ -753,10 +801,10 @@ index 5a1fc7e..c035975 100644
    protected accessor isProxyDefault_: boolean = false;
    protected accessor isProxyEnforcedByMultipleSources_: boolean = false;
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 06752d8..234694b 100644
+index 06752d8..5fe8cc1 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -665,6 +665,182 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
+@@ -665,6 +665,195 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
    html_source->AddBoolean("roamuxTabStripPositionEnabled",
                            base::FeatureList::IsEnabled(
                                roamux::features::kTabStripPosition));
@@ -798,6 +846,19 @@ index 06752d8..234694b 100644
 +      "save it. Requests made without a window (background work and updates) "
 +      "can fail where browsing succeeds. Software updates always follow this "
 +      "Mac's proxy settings, not this one.");
++  html_source->AddString("roamuxProxyWebRtc",
++                         "Block WebRTC from bypassing the proxy over UDP");
++  html_source->AddString(
++      "roamuxProxyWebRtcDescription",
++      "When on, this blocks direct UDP even if you choose No proxy or this "
++      "Mac's settings use no proxy. Audio and video calls may lose quality or "
++      "fail to connect. Changing proxy modes keeps this setting.");
++  html_source->AddString("roamuxProxyWebRtcPolicy",
++                         "Your organization controls this WebRTC setting.");
++  html_source->AddString("roamuxProxyWebRtcExtension",
++                         "An extension controls this WebRTC setting.");
++  html_source->AddString("roamuxProxyWebRtcCommandLine",
++                         "A command-line option controls this WebRTC setting.");
 +  html_source->AddString("roamuxProxyApply", "Apply");
 +  html_source->AddString("roamuxProxyReset", "Reset to this Mac's settings");
 +  html_source->AddString("roamuxProxyOwnerSystem",
