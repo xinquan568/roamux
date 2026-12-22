@@ -3,9 +3,14 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_service.h"
@@ -13,14 +18,33 @@
 #include "components/proxy_config/proxy_config_dictionary.h"
 #include "components/proxy_config/proxy_config_pref_names.h"
 #include "components/proxy_config/proxy_prefs.h"
+#include "content/public/browser/storage_partition.h"
 #include "extensions/browser/extension_pref_value_map.h"
 #include "extensions/browser/extension_pref_value_map_factory.h"
 #include "extensions/browser/extension_registry.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "net/base/isolation_info.h"
+#include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
+#include "net/base/network_anonymization_key.h"
 #include "net/base/proxy_server.h"
 #include "net/base/proxy_string_util.h"
+#include "net/http/http_response_headers.h"
 #include "net/proxy_resolution/proxy_config.h"
 #include "net/proxy_resolution/proxy_config_with_annotation.h"
+#include "net/proxy_resolution/proxy_info.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "net/url_request/redirect_info.h"
 #include "roamux/browser/proxy/proxy_config_builder.h"
+#include "roamux/browser/proxy/proxy_diagnostics.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/network_context.mojom.h"
+#include "services/network/public/mojom/proxy_lookup_client.mojom.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
+#include "url/origin.h"
 
 namespace roamux {
 
@@ -91,6 +115,321 @@ std::optional<proxy::Input> ToInput(const base::DictValue& fields) {
 
 }  // namespace
 
+// ---- roam-324: one diagnostics run ----------------------------------------
+// Owns the lookup, the fetch and the deadline. Two readouts are answered
+// independently and neither is ever merged into the other: the whole point of
+// the feature is that "the list resolved" and "the request failed" can be true
+// at once. Every terminal state is written once, by the readout's own
+// completion; Finalize() may only fill what is still outstanding.
+class RoamuxProxyHandler::DiagnosticsRun
+    : public network::mojom::ProxyLookupClient {
+ public:
+  enum class Cause { kComplete, kStopped, kTeardown, kDeadline };
+
+  DiagnosticsRun(int run_id,
+                 const GURL& url,
+                 int generation_at_start,
+                 base::OnceCallback<void(base::DictValue)> done)
+      : run_id_(run_id),
+        url_(url),
+        generation_at_start_(generation_at_start),
+        isolation_info_(net::IsolationInfo::CreateForInternalRequest(
+            url::Origin::Create(url))),
+        done_(std::move(done)) {}
+
+  DiagnosticsRun(const DiagnosticsRun&) = delete;
+  DiagnosticsRun& operator=(const DiagnosticsRun&) = delete;
+
+  ~DiagnosticsRun() override = default;
+
+  int run_id() const { return run_id_; }
+  const GURL& url() const { return url_; }
+  int generation_at_start() const { return generation_at_start_; }
+  const net::IsolationInfo& isolation_info() const { return isolation_info_; }
+
+  void Start(network::mojom::NetworkContext* network_context,
+             scoped_refptr<network::SharedURLLoaderFactory> factory) {
+    StartLookup(network_context);
+    StartRequest(std::move(factory));
+    // One deadline covers both readouts: the lookup has no timeout of its own,
+    // and a PAC script that never answers must not wedge the section.
+    deadline_.Start(
+        FROM_HERE, base::Seconds(5),
+        base::BindOnce(&DiagnosticsRun::Finalize, weak_factory_.GetWeakPtr(),
+                       Cause::kDeadline));
+  }
+
+  // The only path that settles. Idempotent: after the first call `done_` is
+  // null and nothing else is delivered.
+  void Finalize(Cause cause) {
+    if (!done_) {
+      return;
+    }
+    deadline_.Stop();
+    receiver_.reset();
+    loader_.reset();
+    const proxy::ReadoutState filler = cause == Cause::kDeadline
+                                           ? proxy::ReadoutState::kTimedOut
+                                           : proxy::ReadoutState::kInterrupted;
+    const char* filler_reason =
+        cause == Cause::kDeadline ? "timed_out" : "interrupted";
+    for (proxy::ReadoutResult* readout : {&lookup_, &request_}) {
+      if (!IsTerminal(*readout)) {
+        readout->state = filler;
+        readout->reason = filler_reason;
+      }
+    }
+    base::DictValue result;
+    result.Set("runId", run_id_);
+    result.Set("url", url_.spec());
+    result.Set("lookup", ToValue(lookup_));
+    result.Set("request", ToValue(request_));
+    // `freshness` is stamped by the handler, which owns the current generation.
+    std::move(done_).Run(std::move(result));
+  }
+
+  bool settled() const { return !done_; }
+
+  std::string lookup_state_token() const { return StateToken(lookup_.state); }
+
+ private:
+  static bool IsTerminal(const proxy::ReadoutResult& readout) {
+    return readout.state != proxy::ReadoutState::kIdle &&
+           readout.state != proxy::ReadoutState::kRunning;
+  }
+
+  static base::DictValue ToValue(const proxy::ReadoutResult& readout) {
+    base::DictValue value;
+    value.Set("state", StateToken(readout.state));
+    value.Set("reason", readout.reason);
+    value.Set("detail", readout.detail);
+    return value;
+  }
+
+  static std::string StateToken(proxy::ReadoutState state) {
+    switch (state) {
+      case proxy::ReadoutState::kIdle:
+        return "idle";
+      case proxy::ReadoutState::kRunning:
+        return "running";
+      case proxy::ReadoutState::kOk:
+        return "ok";
+      case proxy::ReadoutState::kFailed:
+        return "failed";
+      case proxy::ReadoutState::kTimedOut:
+        return "timed_out";
+      case proxy::ReadoutState::kInterrupted:
+        return "interrupted";
+    }
+  }
+
+  void StartLookup(network::mojom::NetworkContext* network_context) {
+    lookup_.state = proxy::ReadoutState::kRunning;
+    // A disconnect BEFORE the lookup's own completion is the one
+    // network-service loss signal we actually have; after completion the
+    // receiver is reset by us, so `lookup_completed_` keeps a racing disconnect
+    // from re-reporting.
+    // Bind first: set_disconnect_handler DCHECKs is_bound() (the ash caller's
+    // order too).
+    mojo::PendingRemote<network::mojom::ProxyLookupClient> client =
+        receiver_.BindNewPipeAndPassRemote();
+    receiver_.set_disconnect_handler(base::BindOnce(
+        &DiagnosticsRun::OnLookupDisconnected, base::Unretained(this)));
+    network_context->LookUpProxyForURL(
+        url_, isolation_info_.network_anonymization_key(), std::move(client));
+  }
+
+  void StartRequest(scoped_refptr<network::SharedURLLoaderFactory> factory) {
+    request_.state = proxy::ReadoutState::kRunning;
+    auto resource_request = std::make_unique<network::ResourceRequest>();
+    resource_request->url = url_;
+    resource_request->method = "GET";
+    // No site cookies, no cache in either direction, no login prompt, and the
+    // redirect is ours to report rather than to follow.
+    resource_request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+    resource_request->load_flags =
+        net::LOAD_BYPASS_CACHE | net::LOAD_DISABLE_CACHE;
+    resource_request->redirect_mode = network::mojom::RedirectMode::kError;
+    resource_request->do_not_prompt_for_login = true;
+    // The same isolation the lookup's NAK came from, so the two readouts are
+    // answers about the same request shape (roam-324 O2).
+    resource_request->trusted_params =
+        network::ResourceRequest::TrustedParams();
+    resource_request->trusted_params->isolation_info = isolation_info_;
+
+    // roam-324 / plan decision D7: this annotation is deliberately NOT mirrored
+    // into tools/traffic_annotation/summary/{annotations.xml,grouping.xml}. The
+    // auditor that validates those files does not run on this host platform
+    // (SUPPORTED_PLATFORMS = ["linux", "windows", "android", "chromeos"]) and
+    // no entry there carries `mac` in its os_list, so an entry would be an
+    // unvalidated edit to an upstream file. Its correctness is a review
+    // obligation instead — see roamux/patches/README.md, row 0076.
+    loader_ = network::SimpleURLLoader::Create(
+        std::move(resource_request),
+        net::DefineNetworkTrafficAnnotation("roamux_proxy_diagnostics",
+                                            R"anno(
+          semantics {
+            sender: "Roamux proxy diagnostics (Settings > System)"
+            description:
+              "When the user presses Run in the per-profile proxy section, the "
+              "browser makes one request to the address the user typed there, "
+              "through this profile's own proxy configuration, so the section "
+              "can report whether that configuration actually carries a "
+              "request. Nothing is fetched when the page is merely opened."
+            trigger:
+              "The user pressing Run in Settings > System > proxy diagnostics."
+            data:
+              "The URL the user typed into the diagnostics field, which is sent "
+              "to the proxy and to that address exactly as a normal request "
+              "would send it (path and query included). No cookies and no site "
+              "credentials are attached (credentials_mode is kOmit) and there is "
+              "no request body. If this profile already holds proxy "
+              "authentication for the configured proxy, the network stack may "
+              "still present it to that proxy, exactly as it would for browsing. "
+              "The response body is read up to 64 KiB, and is neither shown nor "
+              "stored: only the HTTP status and the network result are reported."
+            destination: OTHER
+            destination_other:
+              "The address the user typed, reached through the proxy this "
+              "profile is configured to use."
+            internal {
+      contacts{email : "xinquan568@users.noreply.github.com"}
+            }
+            # The user-entered address is the data this request carries, and it
+            # can be as sensitive as anything they browse to. CREDENTIALS is
+            # listed too because the network stack may present this profile's
+            # existing proxy authentication to the configured proxy, exactly as
+            # it would for browsing.
+            user_data {
+              type: SENSITIVE_URL
+              type: CREDENTIALS
+            }
+            last_reviewed: "2026-09-21"
+  }
+          policy {
+            cookies_allowed: NO
+            setting:
+              "This request only happens on an explicit button press in "
+              "Settings > System, and the whole section is behind the "
+              "RoamuxProxyConfig feature flag, which ships disabled."
+            policy_exception_justification:
+              "Not implemented: the request happens only on an explicit button "
+              "press, carries no body and no site credentials, and goes only to "
+              "the address the user typed. The ProxyMode, ProxyServer and "
+              "ProxyPacUrl policies already govern the proxy it is sent through, "
+              "and the whole section is behind a feature flag that ships off."
+          })anno"));
+    loader_->SetTimeoutDuration(base::Seconds(5));
+    // Non-2xx bodies are results, not errors to swallow.
+    loader_->SetAllowHttpErrorResults(true);
+    // The status is captured the moment headers arrive, so an observed
+    // 407 survives a later cancellation, timeout or tunnel failure.
+    loader_->SetOnResponseStartedCallback(base::BindOnce(
+        &DiagnosticsRun::OnResponseStarted, base::Unretained(this)));
+    loader_->SetOnRedirectCallback(base::BindRepeating(
+        &DiagnosticsRun::OnRedirect, base::Unretained(this)));
+    loader_->DownloadToString(factory.get(),
+                              base::BindOnce(&DiagnosticsRun::OnRequestComplete,
+                                             base::Unretained(this)),
+                              kMaxBodyBytes);
+  }
+
+  // network::mojom::ProxyLookupClient:
+  void OnProxyLookupComplete(
+      int32_t net_error,
+      const std::optional<net::ProxyInfo>& proxy_info) override {
+    lookup_completed_ = true;
+    receiver_.reset();
+    if (!IsTerminal(lookup_)) {
+      lookup_ = proxy::ClassifyLookup(net_error, proxy_info);
+    }
+    MaybeFinishNormally();
+  }
+
+  void OnLookupDisconnected() {
+    if (lookup_completed_) {
+      return;
+    }
+    lookup_completed_ = true;
+    if (!IsTerminal(lookup_)) {
+      lookup_ = proxy::ClassifyLookup(net::ERR_ABORTED, std::nullopt);
+    }
+    MaybeFinishNormally();
+  }
+
+  void OnResponseStarted(const GURL& final_url,
+                         const network::mojom::URLResponseHead& head) {
+    if (!head.headers) {
+      return;
+    }
+    status_ = head.headers->response_code();
+    // A 407 becomes TERMINAL here, not merely recorded: Finalize may only fill
+    // non-terminal readouts, so this is what makes an observed proxy-auth
+    // challenge survive a later Stop, deadline or tunnel failure — which is the
+    // one observation roam-324 forbids losing. Nothing else needs the body.
+    if (*status_ == 407 && !IsTerminal(request_)) {
+      request_ = proxy::ClassifyTestRequest(net::OK, status_, GURL());
+      MaybeFinishNormally();
+    }
+  }
+
+  void OnRedirect(const GURL& url_before_redirect,
+                  const net::RedirectInfo& redirect_info,
+                  const network::mojom::URLResponseHead& response_head,
+                  std::vector<std::string>* to_be_removed_headers) {
+    if (response_head.headers) {
+      status_ = response_head.headers->response_code();
+    }
+    // Write the outcome BEFORE dropping the loader: destroying it suppresses
+    // its own completion callback, and a follow under kError would come back as
+    // a bare ERR_FAILED with the target lost.
+    if (!IsTerminal(request_)) {
+      request_ =
+          proxy::ClassifyTestRequest(net::OK, status_, redirect_info.new_url);
+    }
+    loader_.reset();
+    MaybeFinishNormally();
+  }
+
+  void OnRequestComplete(std::optional<std::string> body) {
+    int net_error = loader_ ? loader_->NetError() : net::ERR_FAILED;
+    if (loader_ && loader_->ResponseInfo() &&
+        loader_->ResponseInfo()->headers) {
+      status_ = loader_->ResponseInfo()->headers->response_code();
+    }
+    if (!IsTerminal(request_)) {
+      request_ = proxy::ClassifyTestRequest(net_error, status_, GURL());
+    }
+    MaybeFinishNormally();
+  }
+
+  // The ordinary end: both readouts terminal. Forced ends go through Finalize
+  // with their own cause and are the only thing that invents a state.
+  void MaybeFinishNormally() {
+    if (IsTerminal(lookup_) && IsTerminal(request_)) {
+      Finalize(Cause::kComplete);
+    }
+  }
+
+  static constexpr size_t kMaxBodyBytes = 64 * 1024;
+
+  const int run_id_;
+  const GURL url_;
+  const int generation_at_start_;
+  const net::IsolationInfo isolation_info_;
+  base::OnceCallback<void(base::DictValue)> done_;
+
+  proxy::ReadoutResult lookup_;
+  proxy::ReadoutResult request_;
+  std::optional<int> status_;
+  bool lookup_completed_ = false;
+
+  mojo::Receiver<network::mojom::ProxyLookupClient> receiver_{this};
+  std::unique_ptr<network::SimpleURLLoader> loader_;
+  base::OneShotTimer deadline_;
+  base::WeakPtrFactory<DiagnosticsRun> weak_factory_{this};
+};
+
 RoamuxProxyHandler::RoamuxProxyHandler(Profile* profile) : profile_(profile) {}
 RoamuxProxyHandler::~RoamuxProxyHandler() = default;
 
@@ -105,6 +444,14 @@ void RoamuxProxyHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
       "roamuxProxyReset", base::BindRepeating(&RoamuxProxyHandler::HandleReset,
                                               base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
+      "roamuxProxyRunDiagnostics",
+      base::BindRepeating(&RoamuxProxyHandler::HandleRunDiagnostics,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
+      "roamuxProxyCancelDiagnostics",
+      base::BindRepeating(&RoamuxProxyHandler::HandleCancelDiagnostics,
+                          base::Unretained(this)));
 }
 
 void RoamuxProxyHandler::OnJavascriptAllowed() {
@@ -137,6 +484,9 @@ void RoamuxProxyHandler::OnJavascriptAllowed() {
 void RoamuxProxyHandler::OnJavascriptDisallowed() {
   policy_service_observation_.Reset();
   pref_change_registrar_.RemoveAll();
+  // A completion delivered after this point would CHECK inside
+  // CallJavascriptFunction, so the run is torn down and delivers nothing.
+  run_.reset();
 }
 
 void RoamuxProxyHandler::OnProviderUpdatePropagated(
@@ -153,6 +503,119 @@ base::DictValue RoamuxProxyHandler::SetForTesting(
 }
 base::DictValue RoamuxProxyHandler::ResetForTesting() {
   return ResetToSystem();
+}
+
+void RoamuxProxyHandler::StartRun(
+    int run_id,
+    const std::string& url,
+    base::OnceCallback<void(base::DictValue)> done) {
+  // A new run replaces any previous one; an in-flight predecessor delivers
+  // nothing (its `done_` and our `deliver_` are both dropped), which is what
+  // the page's own generation enforces on its side too.
+  run_.reset();
+  deliver_.Reset();
+
+  const proxy::TestUrlOutcome validated = proxy::ValidateTestUrl(url);
+  if (!validated.ok) {
+    base::DictValue failed;
+    failed.Set("runId", run_id);
+    failed.Set("url", url);
+    failed.Set("freshness", "fresh_unknown");
+    for (const char* key : {"lookup", "request"}) {
+      base::DictValue readout;
+      readout.Set("state", "failed");
+      readout.Set("reason", validated.reason);
+      readout.Set("detail", std::string());
+      failed.Set(key, std::move(readout));
+    }
+    std::move(done).Run(std::move(failed));
+    return;
+  }
+
+  content::StoragePartition* partition = profile_->GetDefaultStoragePartition();
+  deliver_ = std::move(done);
+  run_ = std::make_unique<DiagnosticsRun>(
+      run_id, validated.url, config_generation_,
+      base::BindOnce(&RoamuxProxyHandler::OnRunFinished,
+                     weak_factory_.GetWeakPtr()));
+  last_lookup_nak_ = run_->isolation_info().network_anonymization_key();
+  run_->Start(partition->GetNetworkContext(),
+              partition->GetURLLoaderFactoryForBrowserProcess());
+}
+
+void RoamuxProxyHandler::CancelRun(int run_id) {
+  if (!run_ || run_->run_id() != run_id) {
+    return;
+  }
+  run_->Finalize(DiagnosticsRun::Cause::kStopped);
+}
+
+void RoamuxProxyHandler::OnRunFinished(base::DictValue result) {
+  // Freshness is a statement about what WE know, not about which configuration
+  // the network service used — it hands back no identity for that. A generation
+  // that moved since the run started means the answer is about a configuration
+  // that is no longer the one on screen.
+  const bool obsolete =
+      !run_ || run_->generation_at_start() != config_generation_;
+  result.Set("freshness", obsolete ? "obsolete" : "fresh_unknown");
+  // Deliberately NOT resetting `run_` here: this is called from inside the
+  // run's own Finalize, and the settled run is what a later pref change marks
+  // stale.
+  base::OnceCallback<void(base::DictValue)> done = std::move(deliver_);
+  if (done) {
+    std::move(done).Run(std::move(result));
+  }
+}
+
+void RoamuxProxyHandler::RunDiagnosticsForTesting(
+    int run_id,
+    const std::string& url,
+    base::OnceCallback<void(base::DictValue)> done) {
+  StartRun(run_id, url, std::move(done));
+}
+
+void RoamuxProxyHandler::CancelDiagnosticsForTesting(int run_id) {
+  CancelRun(run_id);
+}
+
+int RoamuxProxyHandler::ConfigGenerationForTesting() const {
+  return config_generation_;
+}
+
+std::string RoamuxProxyHandler::LookupStateForTesting() const {
+  return run_ ? run_->lookup_state_token() : std::string("idle");
+}
+
+std::optional<net::NetworkAnonymizationKey>
+RoamuxProxyHandler::LastLookupNakForTesting() const {
+  return last_lookup_nak_;
+}
+
+void RoamuxProxyHandler::HandleRunDiagnostics(const base::ListValue& args) {
+  AllowJavascript();
+  if (args.size() < 3u || !args[0].is_string() || !args[1].is_int() ||
+      !args[2].is_string()) {
+    return;
+  }
+  base::Value callback_id = args[0].Clone();
+  StartRun(args[1].GetInt(), args[2].GetString(),
+           base::BindOnce(
+               [](base::WeakPtr<RoamuxProxyHandler> handler,
+                  base::Value callback_id, base::DictValue result) {
+                 if (handler && handler->IsJavascriptAllowed()) {
+                   handler->ResolveJavascriptCallback(callback_id,
+                                                      std::move(result));
+                 }
+               },
+               weak_factory_.GetWeakPtr(), std::move(callback_id)));
+}
+
+void RoamuxProxyHandler::HandleCancelDiagnostics(const base::ListValue& args) {
+  AllowJavascript();
+  if (args.empty() || !args[0].is_int()) {
+    return;
+  }
+  CancelRun(args[0].GetInt());
 }
 
 void RoamuxProxyHandler::HandleGetState(const base::ListValue& args) {
@@ -351,6 +814,13 @@ base::DictValue RoamuxProxyHandler::ResetToSystem() {
 }
 
 void RoamuxProxyHandler::OnProxyPrefsChanged() {
+  // Any watched change can move what a lookup would answer, so every displayed
+  // or in-flight result becomes obsolete from here on.
+  ++config_generation_;
+  if (IsJavascriptAllowed() && run_) {
+    FireWebUIListener("roamux-proxy-diagnostics-stale",
+                      base::Value(run_->run_id()));
+  }
   if (IsJavascriptAllowed()) {
     FireWebUIListener("roamux-proxy-state-changed", BuildState());
   }

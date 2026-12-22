@@ -25,8 +25,15 @@
 # patch and the feature rather than stacking two editors; at every uprev re-check
 # system_page.{html,ts} for an upstream proxy editor and prefs_util.cc for the allowlist rows.
 #
-# Regression: roamux_unittests ProxyConfigBuilderTest.*; roamux_browsertests
-# RoamuxProxy*Test.* (handler guards, routing/precedence, and the settings DOM).
+# roam-324 EXTENDS this patch with the diagnostics half of the same section: the two readouts
+# ("Resolved proxy list" from NetworkContext::LookUpProxyForURL, "Test request result" from one real
+# request through the same network context), their 23 strings, and the URL field / Run / Stop
+# controls. Nothing is fetched when the page opens — only when Run is pressed. No new component file
+# and no new web_component_files entry; the flag row still lives in 0073, which stays untouched.
+#
+# Regression: roamux_unittests ProxyConfigBuilderTest.*, ProxyDiagnosticsTest.*, ProxyPrefVsBaseTest.*;
+# roamux_browsertests RoamuxProxy*Test.* (handler guards, routing/precedence, the settings DOM, and
+# the diagnostics readouts).
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 index 68507d1..01a336d 100644
 --- a/chrome/browser/BUILD.gn
@@ -67,10 +74,10 @@ index 59d2b00..9644215 100644
  
 diff --git a/chrome/browser/resources/settings/system_page/roamux_proxy_section.html b/chrome/browser/resources/settings/system_page/roamux_proxy_section.html
 new file mode 100644
-index 0000000..6be70b8
+index 0000000..8a5035c
 --- /dev/null
 +++ b/chrome/browser/resources/settings/system_page/roamux_proxy_section.html
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,128 @@
 +<!-- SPDX-License-Identifier: Apache-2.0 -->
 +<!-- Roamux (roam-323): the per-profile proxy section. Thin by design: it renders the state the
 +     browser reports and submits raw fields, because every validation and precedence rule is
@@ -159,12 +166,52 @@ index 0000000..6be70b8
 +  [[generalError_(errorField_, errorReason_)]]
 +</div>
 +<div class="cr-row continuation secondary">$i18n{roamuxProxyAuthNote}</div>
++<!-- Roamux (roam-324): diagnostics. TWO readouts, never merged into one verdict, and never a claim
++     about observed egress: "resolved proxy list" is what this profile's configuration selects for a
++     URL, "test request result" is what one real request through it did. Nothing is fetched when the
++     page opens — only when Run is pressed. -->
++<div class="cr-row continuation" id="roamuxProxyDiagnostics">
++  <div class="flex cr-padded-text">
++    <div>$i18n{roamuxProxyDiagSection}</div>
++    <cr-input id="roamuxProxyDiagUrl" class="field"
++        label="$i18n{roamuxProxyDiagUrlLabel}"
++        placeholder="$i18n{roamuxProxyDiagUrlPlaceholder}"
++        value="[[diagUrl_]]" on-input="onDiagUrlInput_"
++        invalid="[[diagUrlInvalid_]]"
++        error-message="$i18n{roamuxProxyDiagReasonInvalidUrl}">
++    </cr-input>
++    <cr-button id="roamuxProxyDiagRun" on-click="onDiagRunClick_"
++        disabled$="[[!diagCanRun_]]">
++      $i18n{roamuxProxyDiagRun}
++    </cr-button>
++    <cr-button id="roamuxProxyDiagStop" on-click="onDiagStopClick_"
++        disabled$="[[!diagRunning_]]">
++      $i18n{roamuxProxyDiagStop}
++    </cr-button>
++    <div class="secondary" id="roamuxProxyDiagStale"
++        hidden$="[[!diagObsolete_]]">
++      $i18n{roamuxProxyDiagObsolete}
++    </div>
++    <div>$i18n{roamuxProxyDiagLookupLabel}</div>
++    <div class="secondary" id="roamuxProxyDiagLookupText">
++      [[readoutText_(diagLookup_, diagRunning_)]]
++    </div>
++    <div>$i18n{roamuxProxyDiagRequestLabel}</div>
++    <div class="secondary" id="roamuxProxyDiagRequestText">
++      [[readoutText_(diagRequest_, diagRunning_)]]
++    </div>
++    <div class="secondary" id="roamuxProxyDiagFreshness"
++        hidden$="[[!diagFreshnessShown_]]">
++      $i18n{roamuxProxyDiagFreshUnknown}
++    </div>
++  </div>
++</div>
 diff --git a/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts b/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts
 new file mode 100644
-index 0000000..804f4a0
+index 0000000..f906036
 --- /dev/null
 +++ b/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,490 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Roamux (roam-323). Roamux-authored source living in the upstream resources tree (patch 0076
 +// carries it), so it takes the Roamux license header rather than Chromium's.
@@ -225,6 +272,40 @@ index 0000000..804f4a0
 +  reason?: string;
 +}
 +
++// roam-324: one readout of a diagnostics run, exactly as the browser reports it.
++interface Readout {
++  state: string;
++  reason: string;
++  detail: string;
++}
++
++interface DiagnosticsResult {
++  runId: number;
++  url: string;
++  freshness: string;
++  lookup: Readout;
++  request: Readout;
++}
++
++// Every reason the classifier can emit has a string here, and the ones that need
++// context take it as $1 — so no internal token and no empty parameter can reach
++// the user. (roamux/browser/proxy/proxy_diagnostics.cc owns the token set.)
++const DIAGNOSTICS_REASONS: {[reason: string]: {key: string, param?: boolean}} = {
++  ok: {key: 'roamuxProxyDiagReasonOk'},
++  ok_with_status: {key: 'roamuxProxyDiagReasonOkWithStatus', param: true},
++  direct: {key: 'roamuxProxyDiagReasonDirect'},
++  multi_proxy_chain: {key: 'roamuxProxyDiagReasonMultiProxyChain'},
++  auth_required: {key: 'roamuxProxyDiagReasonAuthRequired'},
++  proxy_unreachable: {key: 'roamuxProxyDiagReasonProxyUnreachable', param: true},
++  timed_out: {key: 'roamuxProxyDiagReasonTimedOut'},
++  interrupted: {key: 'roamuxProxyDiagReasonInterrupted'},
++  redirected: {key: 'roamuxProxyDiagReasonRedirected', param: true},
++  body_too_large: {key: 'roamuxProxyDiagReasonBodyTooLarge'},
++  invalid_url: {key: 'roamuxProxyDiagReasonInvalidUrl'},
++  failed_generic: {key: 'roamuxProxyDiagReasonFailedGeneric', param: true},
++  no_response: {key: 'roamuxProxyDiagReasonNoResponse'},
++};
++
 +// The browser's rejection tokens (proxy_config_builder.h) in the user's words. `bypass` is absent
 +// on purpose: its reason carries the offending entry, so it is formatted with it.
 +const REASON_STRINGS: {[reason: string]: string} = {
@@ -254,6 +335,7 @@ index 0000000..804f4a0
 +    roamuxProxyBypass: CrInputElement,
 +    roamuxProxyPacUrl: CrInputElement,
 +    roamuxProxyPacMandatory: CrCheckboxElement,
++    roamuxProxyDiagUrl: CrInputElement,
 +  };
 +}
 +
@@ -277,6 +359,15 @@ index 0000000..804f4a0
 +      mode_: {type: String, value: 'system'},
 +      errorField_: {type: String, value: ''},
 +      errorReason_: {type: String, value: ''},
++      // roam-324 diagnostics.
++      diagUrl_: {type: String, value: ''},
++      diagUrlInvalid_: {type: Boolean, value: false},
++      diagCanRun_: {type: Boolean, value: false},
++      diagRunning_: {type: Boolean, value: false},
++      diagObsolete_: {type: Boolean, value: false},
++      diagFreshnessShown_: {type: Boolean, value: false},
++      diagLookup_: {type: Object, value: null},
++      diagRequest_: {type: Object, value: null},
 +    };
 +  }
 +
@@ -285,6 +376,25 @@ index 0000000..804f4a0
 +  declare private mode_: string;
 +  declare private errorField_: string;
 +  declare private errorReason_: string;
++  declare private diagUrl_: string;
++  declare private diagUrlInvalid_: boolean;
++  declare private diagCanRun_: boolean;
++  declare private diagRunning_: boolean;
++  declare private diagObsolete_: boolean;
++  declare private diagFreshnessShown_: boolean;
++  declare private diagLookup_: Readout|null;
++  declare private diagRequest_: Readout|null;
++  // The page's own generation protects the PAINT: a completion is applied only
++  // if this still matches and the element is still connected. It advances on
++  // detach and on starting a replacement run — deliberately NOT on Stop, which
++  // must still render the interrupted completion it caused.
++  private pageGeneration_: number = 0;
++  private nextRunId_: number = 0;
++  private currentRunId_: number = 0;
++  // The RAW text this run was started with. The browser answers with a
++  // canonicalised URL ("https://example.com" -> ".../"), so comparing the field
++  // against that would mark a perfectly fresh result obsolete.
++  private runStartedWithUrl_: string = '';
 +
 +  override connectedCallback() {
 +    super.connectedCallback();
@@ -295,6 +405,24 @@ index 0000000..804f4a0
 +        (state: ProxyState) => this.onState_(state));
 +    sendWithPromise<ProxyState>('roamuxProxyGetState')
 +        .then(state => this.onState_(state));
++    // A configuration change invalidates a displayed result; the event names the
++    // run it invalidates, because a later run's answer must not be un-marked.
++    this.addWebUiListener('roamux-proxy-diagnostics-stale', (runId: number) => {
++      if (runId === this.currentRunId_) {
++        this.diagObsolete_ = true;
++      }
++    });
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    // Nothing queued may paint a reattached section, and the browser should stop
++    // working on our behalf.
++    ++this.pageGeneration_;
++    if (this.diagRunning_) {
++      chrome.send('roamuxProxyCancelDiagnostics', [this.currentRunId_]);
++      this.diagRunning_ = false;
++    }
 +  }
 +
 +  private onState_(state: ProxyState) {
@@ -452,6 +580,112 @@ index 0000000..804f4a0
 +    this.submit_(this.fieldsFromControls_());
 +  }
 +
++  /**
++   * Deliberately CONSERVATIVE: it rejects only what //roamux/browser/proxy
++   * certainly rejects, so it can never disable Run for an address the browser
++   * would accept (GURL takes forms this cannot reasonably re-derive, e.g.
++   * "http:example.com"). Anything that gets past this and is still invalid comes
++   * back as a field error from the authoritative C++ validator.
++   */
++  private diagUrlLooksValid_(raw: string): boolean {
++    if (!raw) {
++      return false;
++    }
++    // ASCII-only, exactly as ValidateTestUrl: a Unicode-aware \s here would block
++    // %C2%A0 and friends, which the C++ accepts — the page must never be stricter.
++    const hasAsciiSpaceOrControl = (value: string) =>
++        /[\x00-\x20\x7f]/.test(value);
++    if (hasAsciiSpaceOrControl(raw)) {
++      return false;
++    }
++    // Percent-encoded ASCII space/control bytes are checked on the RAW text,
++    // independently of UTF-8 decoding: decodeURIComponent throws on a malformed
++    // sequence elsewhere in the string (e.g. "%09%FF"), and that must not let the
++    // encoded control through.
++    if (/%(?:[01][0-9a-f]|20|7f)/i.test(raw)) {
++      return false;
++    }
++    // URL parsing mirrors GURL closely enough for the button, including forms
++    // like "http:example.com" that a naive scheme regex would wrongly reject.
++    try {
++      const url = new URL(raw);
++      return (url.protocol === 'http:' || url.protocol === 'https:') &&
++          !!url.hostname && !url.username && !url.password;
++    } catch (e) {
++      return false;
++    }
++  }
++
++
++  private onDiagUrlInput_() {
++    this.diagUrl_ = this.$.roamuxProxyDiagUrl.value;
++    this.diagUrlInvalid_ = false;
++    this.diagCanRun_ = this.diagUrlLooksValid_(this.diagUrl_);
++    // Editing the destination makes a displayed OR IN-FLIGHT result obsolete, and
++    // it stays obsolete: a late completion for an older run never un-marks it.
++    if (this.diagLookup_ || this.diagRequest_ || this.diagRunning_) {
++      this.diagObsolete_ = true;
++    }
++  }
++
++  private onDiagRunClick_() {
++    const runId = ++this.nextRunId_;
++    this.currentRunId_ = runId;
++    // A replacement run: anything still in flight must not paint.
++    const generation = ++this.pageGeneration_;
++    this.diagRunning_ = true;
++    this.diagObsolete_ = false;
++    this.diagUrlInvalid_ = false;
++    this.diagLookup_ = null;
++    this.diagRequest_ = null;
++    this.diagFreshnessShown_ = false;
++    this.runStartedWithUrl_ = this.$.roamuxProxyDiagUrl.value;
++    sendWithPromise<DiagnosticsResult>(
++        'roamuxProxyRunDiagnostics', runId, this.$.roamuxProxyDiagUrl.value)
++        .then(result => {
++          if (generation !== this.pageGeneration_ || !this.isConnected) {
++            return;
++          }
++          this.diagRunning_ = false;
++          this.diagLookup_ = result.lookup;
++          this.diagRequest_ = result.request;
++          this.diagUrlInvalid_ = result.request.reason === 'invalid_url';
++          this.diagFreshnessShown_ = !this.diagUrlInvalid_;
++          // Sticky: obsolete set while the run was in flight (a pref change or an
++          // edit to the address) survives its completion.
++          if (result.freshness === 'obsolete' ||
++              this.$.roamuxProxyDiagUrl.value !== this.runStartedWithUrl_) {
++            this.diagObsolete_ = true;
++          }
++        });
++  }
++
++  private onDiagStopClick_() {
++    // No generation bump: the interrupted completion this causes must still land.
++    chrome.send('roamuxProxyCancelDiagnostics', [this.currentRunId_]);
++  }
++
++  /** A readout as copy — never a raw token, never an empty parameter. */
++  private readoutText_(readout: Readout|null, running: boolean): string {
++    if (!readout) {
++      return running ? loadTimeData.getString('roamuxProxyDiagRunning') : '';
++    }
++    const mapped = DIAGNOSTICS_REASONS[readout.reason];
++    if (!mapped) {
++      // Unmapped is a bug; say something true rather than print the token.
++      return loadTimeData.getString('roamuxProxyDiagReasonFailedGeneric')
++          .replace('$1', readout.state);
++    }
++    const text = mapped.param ?
++        loadTimeData.getStringF(mapped.key, readout.detail || readout.state) :
++        loadTimeData.getString(mapped.key);
++    // The resolved list itself is the answer for a successful lookup, so it is
++    // shown alongside the copy.
++    return readout.reason === 'ok' && readout.detail ?
++        `${text} ${readout.detail}` :
++        text;
++  }
++
 +  private async onResetClick_() {
 +    const error = await sendWithPromise<ProxyError>('roamuxProxyReset');
 +    this.setError_(error);
@@ -519,10 +753,10 @@ index 5a1fc7e..c035975 100644
    protected accessor isProxyDefault_: boolean = false;
    protected accessor isProxyEnforcedByMultipleSources_: boolean = false;
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 06752d8..bf774ff 100644
+index 06752d8..234694b 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -665,6 +665,128 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
+@@ -665,6 +665,182 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
    html_source->AddBoolean("roamuxTabStripPositionEnabled",
                            base::FeatureList::IsEnabled(
                                roamux::features::kTabStripPosition));
@@ -648,6 +882,60 @@ index 06752d8..bf774ff 100644
 +  html_source->AddString("roamuxProxyErrorExtension",
 +                         "An extension controls this setting. Remove or "
 +                         "disable it to change the proxy here.");
++  // Roamux (roam-324): the diagnostics half of the section. Two readouts, and copy that never claims
++  // observed egress, geolocation or anonymity — only what this profile's configuration selected and
++  // what one request through it did. Every reason token the C++ classifier can emit has exactly one
++  // string here (proxy_diagnostics.cc owns that set), so no internal token reaches the user.
++  html_source->AddString("roamuxProxyDiagSection",
++                         "Check this profile's proxy");
++  html_source->AddString("roamuxProxyDiagUrlLabel", "Address to test");
++  html_source->AddString("roamuxProxyDiagUrlPlaceholder",
++                         "https://example.com");
++  html_source->AddString("roamuxProxyDiagRun", "Run");
++  html_source->AddString("roamuxProxyDiagStop", "Stop");
++  html_source->AddString("roamuxProxyDiagLookupLabel", "Resolved proxy list");
++  html_source->AddString("roamuxProxyDiagRequestLabel", "Test request result");
++  html_source->AddString("roamuxProxyDiagRunning", "Working\u2026");
++  html_source->AddString(
++      "roamuxProxyDiagFreshUnknown",
++      "This describes the configuration that answered, which may not be the one "
++      "you last saved. Run it again after changing these settings.");
++  html_source->AddString(
++      "roamuxProxyDiagObsolete",
++      "These settings changed since this result was produced. Run it again.");
++  html_source->AddString("roamuxProxyDiagReasonOk", "Selected:");
++  html_source->AddString("roamuxProxyDiagReasonOkWithStatus",
++                         "The request completed. The site answered with HTTP "
++                         "status $1.");
++  html_source->AddString("roamuxProxyDiagReasonDirect",
++                         "No proxy for this address (DIRECT).");
++  html_source->AddString(
++      "roamuxProxyDiagReasonMultiProxyChain",
++      "A chain of more than one proxy applies, which cannot be written as a "
++      "single list.");
++  html_source->AddString(
++      "roamuxProxyDiagReasonAuthRequired",
++      "The proxy asked for a username and password. Diagnostics never answer "
++      "that prompt; open the address in a tab to sign in.");
++  html_source->AddString("roamuxProxyDiagReasonProxyUnreachable",
++                         "The request could not be made through the configured "
++                         "proxy ($1).");
++  html_source->AddString("roamuxProxyDiagReasonTimedOut",
++                         "No answer within the time allowed.");
++  html_source->AddString("roamuxProxyDiagReasonInterrupted",
++                         "Stopped before it finished.");
++  html_source->AddString("roamuxProxyDiagReasonRedirected",
++                         "The address redirected to $1. Diagnostics report the "
++                         "redirect rather than following it.");
++  html_source->AddString("roamuxProxyDiagReasonBodyTooLarge",
++                         "The answer was larger than diagnostics will read.");
++  html_source->AddString("roamuxProxyDiagReasonInvalidUrl",
++                         "Enter a complete http:// or https:// address, with no "
++                         "username or password.");
++  html_source->AddString("roamuxProxyDiagReasonFailedGeneric",
++                         "The request did not complete ($1).");
++  html_source->AddString("roamuxProxyDiagReasonNoResponse",
++                         "The proxy returned no usable response.");
    // Roamux (roam-277): gates the "New tab position" row on its own feature,
    // independent of kTabStripPosition.
    html_source->AddBoolean(

@@ -8,6 +8,8 @@ source_set("proxy") {
   sources = [
     "proxy_config_builder.cc",
     "proxy_config_builder.h",
+    "proxy_diagnostics.cc",
+    "proxy_diagnostics.h",
   ]
   deps = [
     "//base",
