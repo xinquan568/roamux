@@ -32,12 +32,3 @@ source_set("common") {
     "//ui/gfx/geometry",
   ]
 }
-
-# roam-16: the crypto passkey seam (friended in crypto/subtle_passkey.h by 0014).
-source_set("crypto_passkey") {
-  sources = [
-    "roamux_crypto_passkey.cc",
-    "roamux_crypto_passkey.h",
-  ]
-  deps = [ "//crypto" ]
-}

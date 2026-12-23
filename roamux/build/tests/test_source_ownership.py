@@ -3,7 +3,8 @@
 
 Contract
 --------
-A *compiled source* is every tracked ``roamux/**/*.cc`` / ``*.mm`` outside ``roamux/third_party/``.
+A *compiled source* is every tracked ``roamux/**/*.cc`` / ``*.mm`` present in the working tree
+outside ``roamux/third_party/``.
 An *owner* is either
 
   (i)  a string entry inside a ``sources = [ ... ]`` / ``sources += [ ... ]`` list in any
@@ -87,12 +88,15 @@ def collect(root, rels=None):
     """Returns (compiled_sources, owners) where owners maps source path -> sorted owner names."""
     root = pathlib.Path(root)
     rels = rels if rels is not None else tracked(root)
-    sources = sorted(r for r in rels if r.startswith("roamux/") and r.endswith((".cc", ".mm"))
+    # git ls-files includes unstaged deletions. Read owners and sources from
+    # the same working tree. violations() still checks every surviving reference.
+    rels = [r for r in rels if r.startswith("roamux/") and (root / r).is_file()]
+    sources = sorted(r for r in rels if r.endswith((".cc", ".mm"))
                      and not r.startswith("roamux/third_party/"))
     owners = {}
     for r in rels:
         pairs = []
-        if r.startswith("roamux/") and r.endswith("BUILD.gn"):
+        if r.endswith("BUILD.gn"):
             pairs = build_gn_owners(root, r)
         elif r.startswith("roamux/patches/") and r.endswith(".patch"):
             pairs = patch_owners(root, r)
@@ -188,6 +192,21 @@ class SourceOwnershipCheckTest(unittest.TestCase):
     def test_dangling_owner_fails(self):
         d, rels = self._tree({"roamux/BUILD.gn": 'sources = [ "test/gone.cc" ]\n'})
         self.assertTrue(any("gone.cc" in v and "does not exist" in v for v in violations(d, rels, register={})))
+
+    def test_unstaged_deletions_still_check_surviving_owners(self):
+        d, rels = self._tree({
+            "roamux/BUILD.gn": 'sources = [ "old/a.cc" ]\n',
+            "roamux/old/BUILD.gn": 'sources = [ "b.mm" ]\n',
+            "roamux/old/a.cc": "", "roamux/old/b.mm": "",
+            "roamux/patches/0010-old.patch": "@@ -1 +1 @@\n",
+        })
+        for rel in rels:
+            if rel != "roamux/BUILD.gn":
+                (d / rel).unlink()
+        self.assertEqual(violations(d, rels, register={}),
+                         ["roamux/old/a.cc: named by ['roamux/BUILD.gn'] but does not exist"])
+        (d / "roamux/BUILD.gn").write_text("sources = []\n")
+        self.assertEqual(violations(d, rels, register={}), [])
 
     def test_comment_inputs_and_cc_test_files_are_not_owners(self):
         d, rels = self._tree({

@@ -65,13 +65,7 @@ test("roamux_unittests") {
     "test/brave_style_profiles_unittest.cc",
     "test/close_other_groups_unittest.cc",
     "test/close_tabs_below_in_group_unittest.cc",
-    "test/edge_import_adapter_unittest.cc",
-    "test/edge_import_preflight_unittest.cc",
-    "test/edge_import_report_unittest.cc",
-    "test/edge_indexed_db_reader_unittest.cc",
-    "test/edge_local_storage_reader_unittest.cc",
     "test/edge_profile_reader_unittest.cc",
-    "test/edge_secret_decryptor_unittest.mm",
     "test/external_open_profile_unittest.cc",
     "test/group_header_double_click_unittest.cc",
     "test/initial_url_refresh_scheduler_unittest.cc",
@@ -82,9 +76,7 @@ test("roamux_unittests") {
     "test/proxy_diagnostics_unittest.cc",
     "test/proxy_pref_vs_base_unittest.cc",
     "test/roamux_appcast_verifier_unittest.cc",
-    "test/roamux_edge_import_driver_unittest.cc",
     "test/roamux_features_unittest.cc",
-    "test/roamux_indexed_db_import_stage_unittest.cc",
     "test/roamux_prefs_unittest.cc",
     "test/roamux_scheme_display_unittest.cc",
     "test/roamux_scheme_rewrite_unittest.cc",
@@ -117,11 +109,9 @@ test("roamux_unittests") {
     "//components/signin/public/base",
     "//components/tab_groups",
     "//components/user_data_importer/common",
-    "//crypto",
     "//net",
     "//net/traffic_annotation:test_support",
     "//roamux/app:appcast_verifier",
-    "//roamux/browser/importer",
     "//roamux/browser/profiles",
     "//roamux/browser/proxy",
     "//roamux/browser/scheme",
@@ -132,15 +122,12 @@ test("roamux_unittests") {
     "//roamux/browser/ui/views/tabs:pin_core",
     "//roamux/browser/updates:update_state_machine",
     "//roamux/common",
-    "//roamux/common:crypto_passkey",
     "//roamux/utility/importer",
     "//sql",
     "//sql:test_support",
-    "//storage/common",
     "//testing/gtest",
     "//third_party/blink/public/common",
     "//third_party/boringssl",
-    "//third_party/leveldatabase",
     "//ui/gfx:test_support",
     "//ui/menus",
   ]
@@ -152,18 +139,14 @@ test("roamux_unittests") {
 # //base test main crashes (keyed-service registrars CHECK the UI thread / TestingBrowserProcess) —
 # so the target uses Chrome's canonical unit-test main, //chrome/test:test_support_unit.
 test("roamux_browser_unittests") {
-  # roam-282 (grill H15): the three Edge-importer unit tests (bookmarks integration, the
-  # utility-side importer glue, the browser-side secret stage) used to be wired by patches
-  # 0013/0014 into upstream unit_tests — a target no workflow builds — so ~400 lines never ran
-  # in CI. They live here now (browser-layer links: TestingProfile / Importer / ProfileWriter);
-  # the patches lost their test hunks and chrome/test/BUILD.gn left the stack entirely.
+  # The Edge integration and importer tests need TestingProfile, ProfileWriter
+  # and Chrome's utility importer, so they run in this browser-layer target.
   sources = [
     "test/reload_initial_url_predicate_unittest.cc",
     "test/roamux_browser_prefs_hook_unittest.cc",
     "test/roamux_edge_bookmarks_integration_unittest.cc",
     "test/roamux_edge_importer_unittest.cc",
     "test/roamux_scheme_classifier_unittest.cc",
-    "test/roamux_secret_import_stage_unittest.mm",
     "test/roamux_settings_private_prefs_unittest.cc",
     "test/session_tab_extra_data_unittest.cc",
     "test/settled_visit_journal_service_unittest.cc",
@@ -181,10 +164,9 @@ test("roamux_browser_unittests") {
     "//chrome/browser/ui:browser_command_controller_impl",
     "//chrome/browser/ui/webui/help",
 
-    # roam-282: direct declarations for the headers the three importer tests include (gn check);
+    # roam-282: direct declarations for the headers the two importer tests include (gn check).
     # test_support_unit already pulls //chrome/test:test_support and, through it, //chrome/utility.
     "//chrome/browser/importer:impl",
-    "//chrome/browser/password_manager:test_support",
     "//chrome/browser/ui/browser_window/test:test_support",
     "//chrome/browser/ui/tabs:test_support",
     "//chrome/common/importer",
@@ -206,20 +188,15 @@ test("roamux_browser_unittests") {
     "//chrome/utility",
     "//components/bookmarks/browser",
     "//components/bookmarks/test",
-    "//components/password_manager/core/browser/password_store:test_support",
     "//components/pref_registry",
     "//components/sync_preferences:test_support",
+    "//components/user_data_importer/common",
     "//content/test:test_support",
-    "//crypto",
     "//ipc",
     "//mojo/public/cpp/bindings",
-    "//net",
-    "//roamux/browser/importer",
     "//roamux/browser/tab_visit",
     "//roamux/common",
-    "//roamux/common:crypto_passkey",
     "//roamux/utility/importer",
-    "//services/network/public/mojom",
     "//sql",
     "//testing/gmock",
     "//testing/gtest",
@@ -269,15 +246,12 @@ test("roamux_browsertests") {
     "test/roamux_close_other_groups_browsertest.cc",
     "test/roamux_close_tabs_below_in_group_browsertest.cc",
     "test/roamux_dark_logo_browsertest.cc",
-    "test/roamux_edge_import_coordinator_browsertest.cc",
     "test/roamux_edge_import_picker_browsertest.cc",  # roam-288
-    "test/roamux_edge_import_driver_browsertest.cc",
     "test/roamux_external_open_profile_browsertest.mm",
     "test/roamux_external_open_settings_browsertest.cc",
     "test/roamux_flags_entries_browsertest.cc",  # roam-340
     "test/roamux_frame_rtl_fullscreen_browsertest.cc",
     "test/roamux_hide_upstream_tab_controls_browsertest.cc",
-    "test/roamux_indexed_db_import_browsertest.cc",
     "test/roamux_initial_url_browsertest.cc",
     "test/roamux_initial_url_edit_browsertest.cc",
     "test/roamux_initial_url_restore_browsertest.cc",
@@ -286,7 +260,6 @@ test("roamux_browsertests") {
     "test/roamux_proxy_diagnostics_browsertest.cc",
     "test/roamux_proxy_settings_browsertest.cc",
     "test/roamux_omnibox_icon_browsertest.cc",
-    "test/roamux_origin_storage_import_browsertest.cc",
     "test/roamux_profile_creation_browsertest.cc",
     "test/roamux_refresh_all_initial_urls_browsertest.mm",
     "test/roamux_reload_initial_url_browsertest.mm",
@@ -308,19 +281,12 @@ test("roamux_browsertests") {
     "test/roamux_tab_visit_uid_flag_matrix_browsertest.cc",
     "test/roamux_test_env_browsertest.cc",
     "test/roamux_theme_logo_browsertest.cc",
-    "test/roamux_three_carrier_survival_browsertest.cc",
     "test/roamux_vertical_strip_animation_reentrancy_browsertest.cc",
     "test/roamux_vertical_strip_placement_browsertest.cc",
     "test/roamux_vertical_tabs_mode_notify_browsertest.cc",
     "test/roamux_vertical_tabs_telemetry_browsertest.cc",
-    "test/support/local_storage_seed_ack.cc",
-    "test/support/local_storage_seed_ack.h",
-    "test/support/local_storage_snapshot_probe.cc",
-    "test/support/local_storage_snapshot_probe.h",
     "test/support/roamux_browser_test.cc",
     "test/support/roamux_browser_test.h",
-    "test/support/storage_flush_barrier.cc",
-    "test/support/storage_flush_barrier.h",
     "test/support/sso_test_server.cc",
     "test/support/sso_test_server.h",
   ]
@@ -336,7 +302,6 @@ test("roamux_browsertests") {
     # feedback targets in private deps, not public_deps — the edge must be
     # explicit for `gn check`.
     "//chrome/browser/feedback",
-    "//chrome/browser/importer:impl",
     "//chrome/browser/password_manager:test_support_ui",
     "//chrome/browser/tab_group_sync:factories",
     "//chrome/browser/ui:browser_command_controller",
@@ -358,8 +323,6 @@ test("roamux_browsertests") {
     "//components/prefs",
     "//components/saved_tab_groups/public",
     "//components/search_engines",
-    "//components/services/storage/privileged/mojom",
-    "//components/services/storage/public/mojom",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager",
 
@@ -373,13 +336,11 @@ test("roamux_browsertests") {
 
     # roam-240: RoamuxBrowserTest::SetUpCommandLine appends the exported
     # kDisableFieldTrialTestingConfig constant owned by this component.
-    "//components/user_data_importer/common",
     "//components/variations",
     "//content/test:test_support",
     "//google_apis",
     "//net:test_support",
     "//net/traffic_annotation:test_support",
-    "//roamux/browser/importer",
     "//roamux/browser/profiles",
     "//roamux/browser/proxy",
     "//roamux/browser/signin",
@@ -392,7 +353,6 @@ test("roamux_browsertests") {
     "//skia",
     "//testing/gtest",
     "//third_party/blink/public/common",
-    "//third_party/leveldatabase",
     "//ui/base",
     "//ui/events",
     "//ui/events:test_support",

@@ -137,10 +137,9 @@ void CollectRoot(const base::DictValue& root,
   }
 }
 
-// roam-202: a candidate profile counts only if it holds at least one artifact
-// an import stage can read — the full utility + browser carrier surface. Flat
-// artifacts are checked with PathExists, the same shape rule
-// EdgeImportAdapter::CarrierAvailable applies to Login Data / Cookies.
+// Profile detection checks for familiar file and directory names only.
+// Login Data, Cookies and origin storage can identify a profile even though
+// the importer never reads their contents.
 bool HasEdgeProfileData(const base::FilePath& dir) {
   static constexpr const base::FilePath::CharType* kFlatArtifacts[] = {
       FILE_PATH_LITERAL("Bookmarks"), FILE_PATH_LITERAL("History"),
@@ -288,12 +287,8 @@ std::optional<user_data_importer::SourceProfile> DetectEdgeSourceProfile(
   edge.importer_name = u"Microsoft Edge";
   edge.importer_type = user_data_importer::TYPE_EDGE_CHROMIUM;
   edge.source_path = profile_dir;
-  // roam-288 (grill H8, decision b): PASSWORDS/COOKIES are NOT advertised. The
-  // browser-side secret importer exists but has no production entry point
-  // (MaybeStartEdgeBrowserSideImport has no caller; the importer-host seam is
-  // roam-299), and the utility importer ignores those bits — advertising them
-  // put a dead "Saved passwords" checkbox in the picker (COOKIES has no upstream
-  // checkbox at all). Re-add them only together with the seam.
+  // Keep the picker in sync with RoamuxEdgeImporter::StartImport. Advertising
+  // PASSWORDS would expose a nonfunctional "Saved passwords" checkbox.
   edge.services_supported =
       user_data_importer::HISTORY | user_data_importer::FAVORITES |
       user_data_importer::SEARCH_ENGINES | user_data_importer::AUTOFILL_FORM_DATA;

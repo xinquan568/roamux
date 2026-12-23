@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// roam-288 (grill H8, decision b): the import picker's Microsoft Edge row,
-// proven through the REAL path — ImporterList detection (patch 0013 reads the
-// Edge root from DIR_APP_DATA, overridable here) → ImportDataHandler →
-// settings-import-data-dialog. The row must offer history / favorites /
-// search / autofill and NOT passwords: the browser-side secret importer has no
-// production entry point (roam-299 wires the importer-host seam), so an
-// advertised PASSWORDS bit was a "Saved passwords" checkbox that imported
-// nothing. COOKIES has no upstream checkbox at all. Two halves: the capability
-// data the handler sends (browserProfiles_) and the rendered checkbox after
-// the Edge row is selected.
+// Verify the Microsoft Edge row from ImporterList detection (patch 0013)
+// through ImportDataHandler to settings-import-data-dialog. Check both the
+// advertised capabilities and the rendered picker. Edge supports history,
+// favorites, search engines and autofill, with saved passwords hidden.
 
 #include <memory>
 #include <string>
