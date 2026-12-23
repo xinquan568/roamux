@@ -7,6 +7,7 @@
 source_set("tabs") {
   public_deps = [ "//components/tabs:enum" ]
   sources = [
+    "close_other_groups.h",
     "close_tabs_below_in_group.h",
     "group_header_double_click.cc",
     "group_header_double_click.h",
