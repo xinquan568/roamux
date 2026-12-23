@@ -1,0 +1,226 @@
+# roam-363: add a separate group-scoped directional close command. Append the
+# enum value to keep existing IDs stable and update its paired UMA variants.
+# The menu follows M159's vertical / RTL choice and macOS capitalization.
+# The close callback rechecks membership and selection on every invocation.
+#
+# ORDERING: after 0005, 0008 and 0012 (tab_menu_model.cc) and the earlier
+# chrome/browser/ui/tabs/BUILD.gn edits through 0071, using the applied tree.
+# RETIREMENT: remove when Chromium ships an equivalent group-only command.
+# Regression: CloseTabsBelowInGroup* and *CloseTabsToRight*.
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 49ae288..59bde60 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -11522,6 +11522,15 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+         <message name="IDS_TAB_CXMENU_CLOSETABSBELOW" desc="The label of the 'Close Tabs Below' Tab context menu item.">
+           Close tabs below
+         </message>
++        <message name="IDS_ROAMUX_TAB_CXMENU_CLOSETABSTORIGHTINGROUP" desc="Tab context menu command to close only later tabs in the same group. Translate the direction verbatim. There are separate strings for RTL.">
++          Close tabs to the right in group
++        </message>
++        <message name="IDS_ROAMUX_TAB_CXMENU_CLOSETABSTOLEFTINGROUP" desc="Tab context menu command to close only later tabs in the same group. Translate the direction verbatim. There are separate strings for RTL.">
++          Close tabs to the left in group
++        </message>
++        <message name="IDS_ROAMUX_TAB_CXMENU_CLOSETABSBELOWINGROUP" desc="Tab context menu command to close only later tabs in the same group.">
++          Close tabs below in group
++        </message>
+         <message name="IDS_TAB_CXMENU_CLOSEALLTABS" desc="The label of the 'Close All Tabs' Tab context menu item.">
+           Close all tabs
+         </message>
+@@ -11652,6 +11661,15 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+         <message name="IDS_TAB_CXMENU_CLOSETABSBELOW" desc="In Title Case: The label of the 'Close Tabs Below' Tab context menu item.">
+           Close Tabs Below
+         </message>
++        <message name="IDS_ROAMUX_TAB_CXMENU_CLOSETABSTORIGHTINGROUP" desc="In Title Case: Tab context menu command to close only later tabs in the same group. Translate the direction verbatim. There are separate strings for RTL.">
++          Close Tabs to the Right in Group
++        </message>
++        <message name="IDS_ROAMUX_TAB_CXMENU_CLOSETABSTOLEFTINGROUP" desc="In Title Case: Tab context menu command to close only later tabs in the same group. Translate the direction verbatim. There are separate strings for RTL.">
++          Close Tabs to the Left in Group
++        </message>
++        <message name="IDS_ROAMUX_TAB_CXMENU_CLOSETABSBELOWINGROUP" desc="In Title Case: Tab context menu command to close only later tabs in the same group.">
++          Close Tabs Below in Group
++        </message>
+         <message name="IDS_TAB_CXMENU_CLOSEALLTABS" desc="In Title Case: The label of the 'Close All Tabs' Tab context menu item.">
+           Close All Tabs
+         </message>
+diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
+index 495be6f..d9bd14f 100644
+--- a/chrome/browser/ui/tabs/BUILD.gn
++++ b/chrome/browser/ui/tabs/BUILD.gn
+@@ -435,6 +435,7 @@ if (!is_android) {
+       "//components/reading_list/core",
+       "//components/tab_groups",
+       "//components/web_modal",
++      "//roamux/browser/tabs",
+     ]
+   }
+ 
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
+index 7d92321..fee7fe6 100644
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -709,6 +709,20 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+                tab_strip_->IsContextMenuCommandEnabled(
+                    context_tab, TabStripModel::CommandCloseTabsToRight));
+ 
++  // Roamux (roam-363): visibility follows the clicked tab, even when
++  // the selection spans multiple groups.
++  if (context_tab_ptr->GetGroup().has_value()) {
++    const int label =
++        showing_vertical_tabs ? IDS_ROAMUX_TAB_CXMENU_CLOSETABSBELOWINGROUP
++        : base::i18n::IsRTL() ? IDS_ROAMUX_TAB_CXMENU_CLOSETABSTOLEFTINGROUP
++                              : IDS_ROAMUX_TAB_CXMENU_CLOSETABSTORIGHTINGROUP;
++    AddItemWithStringId(TabStripModel::CommandCloseTabsToRightInGroup, label);
++    SetEnabledAt(
++        GetItemCount() - 1,
++        tab_strip_->IsContextMenuCommandEnabled(
++            context_tab, TabStripModel::CommandCloseTabsToRightInGroup));
++  }
++
+   // Roamux (roam-6): the flag-gated tab-strip position submenu.
+   roamux_tab_strip_position_submenu_ =
+       roamux::tabs::MaybeAppendTabStripPositionSubMenu(
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+index 071f220..87f7538 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -117,6 +117,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/url_constants.h"
+ #include "media/base/media_switches.h"
++#include "roamux/browser/tabs/close_tabs_below_in_group.h"
+ #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
+ #include "third_party/perfetto/include/perfetto/tracing/traced_value.h"
+ #include "ui/base/l10n/l10n_util.h"
+@@ -200,6 +201,7 @@ bool ShouldActivateWindowForContextMenuCommand(
+     case TabStripModel::CommandCloseTab:
+     case TabStripModel::CommandCloseOtherTabs:
+     case TabStripModel::CommandCloseTabsToRight:
++    case TabStripModel::CommandCloseTabsToRightInGroup:
+     case TabStripModel::CommandCloseAllTabs:
+       return false;
+     case TabStripModel::CommandNewTabToRight:
+@@ -2893,6 +2895,7 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+       return delegate_->CanReload();
+ 
+     case CommandCloseOtherTabs:
++    case CommandCloseTabsToRightInGroup:
+     case CommandCloseTabsToRight: {
+       return HasTabsClosedByCommand(context_tab, command_id);
+     }
+@@ -3158,6 +3161,17 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+       break;
+     }
+ 
++    case CommandCloseTabsToRightInGroup: {
++      base::UmaHistogramCounts1000(
++          "Tab.ContextMenu.CloseTabsToRightInGroup.SelectedTabsCount",
++          selection_model_.size());
++      ExecuteCloseTabsCommand(
++          base::BindRepeating(&TabStripModel::GetTabsClosedByCommand,
++                              base::Unretained(this), context_tab, command_id),
++          /*delete_groups=*/false);
++      break;
++    }
++
+     case CommandCloseTabsToRight: {
+       base::UmaHistogramCounts1000(
+           "Tab.ContextMenu.CloseTabsToRight.SelectedTabsCount",
+@@ -4171,52 +4185,15 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+     return {};
+   }
+ 
+-  CHECK(id == CommandCloseTabsToRight || id == CommandCloseOtherTabs,
++  CHECK(id == CommandCloseTabsToRight || id == CommandCloseOtherTabs ||
++            id == CommandCloseTabsToRightInGroup,
+         base::NotFatalUntil::M162);
+ 
+-  std::vector<tabs::TabHandle> tabs_to_close;
+-
+-  auto start_it = begin();
+-
+-  if (id == CommandCloseTabsToRight) {
+-    start_it = tabs::TabCollection::TabIterator(invoked_tab);
+-  }
+-
+-  std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
+-
+-  for (auto it = start_it; it != end(); ++it) {
+-    tabs::TabInterface* tab = *it;
+-
+-    // Skip tabs unless they are part of the focused group.
+-    if (focused_group.has_value() && tab->GetGroup() != focused_group) {
+-      continue;
+-    }
+-
+-    if (tab == invoked_tab || tab->IsPinned()) {
+-      continue;
+-    }
+-
+-    // If the tab that the context menu command is invoked on is not selected
+-    // and also in a split, also exclude tabs from that split from being closed.
+-    // We don't have to worry about the case when a split is selected, because
+-    // all indices in that split are guaranteed to be part of the selection
+-    // model.
+-    if (!selection_model_.IsSelected(invoked_tab)) {
+-      std::optional<split_tabs::SplitTabId> split = tab->GetSplit();
+-      if (split.has_value() && split == invoked_tab->GetSplit()) {
+-        continue;
+-      }
+-    }
+-
+-    if (selection_model_.IsSelected(tab) &&
+-        selection_model_.IsSelected(invoked_tab)) {
+-      continue;
+-    }
+-
+-    tabs_to_close.push_back(tab->GetHandle());
+-  }
+-
+-  return tabs_to_close;
++  // Roamux (roam-363): share M159's exclusions and handle order across
++  // close commands. Only the group command uses the last selected boundary.
++  return roamux::tabs::CollectTabsToClose(id, begin(), TabIterator(invoked_tab),
++                                          end(), selection_model_,
++                                          GetFocusedGroup());
+ }
+ 
+ std::vector<int> TabStripModel::GetSortedIndicesForTabs(
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.h b/chrome/browser/ui/tabs/tab_strip_model.h
+index 773ec66..4a311cc 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.h
++++ b/chrome/browser/ui/tabs/tab_strip_model.h
+@@ -837,7 +837,7 @@ class TabStripModel {
+                                  ContextMenuCommand command_id);
+ 
+   // Returns whether any tab would close when executing the command `id`
+-  // (CommandCloseTabsToRight or CommandCloseOtherTabs) for `context_tab`.
++  // (Close Other Tabs or either directional close) for `context_tab`.
+   bool HasTabsClosedByCommand(tabs::TabHandle context_tab,
+                               ContextMenuCommand id) const;
+ 
+diff --git a/components/tabs/public/tab_context_menu_command.h b/components/tabs/public/tab_context_menu_command.h
+index 2ea2372..6e87d6c 100644
+--- a/components/tabs/public/tab_context_menu_command.h
++++ b/components/tabs/public/tab_context_menu_command.h
+@@ -42,6 +42,7 @@ enum TabContextMenuCommand {
+   CommandAiModeCreateNewThread,
+   CommandAiModeUnshare,
+   CommandToggleFocusGroup,
++  CommandCloseTabsToRightInGroup,  // Roamux (roam-363)
+ };
+ // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/histograms.xml:TabContextMenuCommand)
+ 
+diff --git a/tools/metrics/histograms/metadata/tab/histograms.xml b/tools/metrics/histograms/metadata/tab/histograms.xml
+index bad927c..4b3ba83 100644
+--- a/tools/metrics/histograms/metadata/tab/histograms.xml
++++ b/tools/metrics/histograms/metadata/tab/histograms.xml
+@@ -114,6 +114,8 @@ chromium-metrics-reviews@google.com.
+   <variant name="CloseTab" summary="the Close Tab command"/>
+   <variant name="CloseTabsToRight"
+       summary="the Close Tabs to the Right command"/>
++  <variant name="CloseTabsToRightInGroup"
++      summary="the Close Tabs to the Right in Group command"/>
+   <variant name="CopyURL" summary="the Copy URL command"/>
+   <variant name="Duplicate" summary="the Duplicate command"/>
+   <variant name="GlicCreateNewChat"

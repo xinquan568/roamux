@@ -63,6 +63,7 @@ if (roamux_enable_sparkle) {
 test("roamux_unittests") {
   sources = [
     "test/brave_style_profiles_unittest.cc",
+    "test/close_tabs_below_in_group_unittest.cc",
     "test/edge_import_adapter_unittest.cc",
     "test/edge_import_preflight_unittest.cc",
     "test/edge_import_report_unittest.cc",
@@ -264,6 +265,7 @@ test("roamux_browsertests") {
     "test/roamux_bookmark_subfolder_sidepanel_browsertest.cc",
     "test/roamux_chrome_urls_branding_browsertest.cc",
     "test/roamux_clear_browsing_data_browsertest.cc",
+    "test/roamux_close_tabs_below_in_group_browsertest.cc",
     "test/roamux_dark_logo_browsertest.cc",
     "test/roamux_edge_import_coordinator_browsertest.cc",
     "test/roamux_edge_import_picker_browsertest.cc",  # roam-288
