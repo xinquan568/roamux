@@ -4,6 +4,7 @@
 // exclusions (prerender/BFCache never change the captured value), discard
 // survival, and flag-off inertness.
 
+#include "base/command_line.h"
 #include "base/run_loop.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
@@ -14,6 +15,7 @@
 #include "chrome/test/base/ui_test_utils.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/common/content_switches.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/prerender_test_util.h"
@@ -134,9 +136,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlTest,
 IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlTest, DiscardKeepsCapturedValue) {
   test::SsoTestServer sso;
   ASSERT_TRUE(sso.Start());
+  // Load in foreground first to avoid macOS background-renderer QoS starvation,
+  // then activate tab 0 so tab 1 is backgrounded and discardable.
   ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
-      browser(), sso.landing_url(), WindowOpenDisposition::kNewBackgroundTab,
+      browser(), sso.landing_url(), WindowOpenDisposition::kNewForegroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  browser()->tab_strip_model()->ActivateTabAt(0);
   content::WebContents* background =
       browser()->tab_strip_model()->GetWebContentsAt(1);
   tabs::TabInitialUrlHelper* bg_helper =
@@ -167,6 +172,13 @@ class RoamuxInitialUrlPrerenderTest : public RoamuxInitialUrlTest {
   void SetUp() override {
     prerender_helper_.RegisterServerRequestMonitor(embedded_test_server());
     RoamuxInitialUrlTest::SetUp();
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    RoamuxInitialUrlTest::SetUpCommandLine(command_line);
+    // Prevent macOS QoS throttling of the hidden prerender renderer under
+    // parallel browsertest load.
+    command_line->AppendSwitch(switches::kDisableRendererBackgrounding);
   }
 
   void SetUpOnMainThread() override {
