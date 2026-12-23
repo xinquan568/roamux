@@ -5,7 +5,9 @@
 # keeping GN acyclic — the roam-8 precedent family.
 
 source_set("tabs") {
+  public_deps = [ "//components/tabs:enum" ]
   sources = [
+    "close_tabs_below_in_group.h",
     "group_header_double_click.cc",
     "group_header_double_click.h",
     "initial_url_refresh_scheduler.cc",
