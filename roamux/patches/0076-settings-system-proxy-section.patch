@@ -5,9 +5,9 @@
 # this patch adds the seam, not the engine. No //net patch and no prefs_util.cc patch: `proxy`
 # is already allowlisted as a dictionary for the settings API.
 #
-# Gated by roamux::features::kRoamuxProxyConfig, which ships DISABLED (the chrome://flags row
+# Gated by roamux::features::kRoamuxProxyConfig, enabled by default (the chrome://flags row
 # lives in patch 0073, the sole owner of the three flag files). With the flag off the page keeps
-# upstream's stock "open your computer's proxy settings" row untouched; roam-326 owns graduation.
+# upstream's stock "open your computer's proxy settings" row untouched. Patch 0079 restores owned settings.
 #
 # Files: chrome/browser/BUILD.gn (handler sources + the //roamux/browser/proxy dep),
 # chrome/browser/ui/webui/settings/settings_ui.cc (handler registration),

@@ -7,6 +7,8 @@ source_set("proxy") {
     "proxy_config_builder.h",
     "proxy_diagnostics.cc",
     "proxy_diagnostics.h",
+    "proxy_kill_switch.cc",
+    "proxy_kill_switch.h",
     "webrtc_ip_handling.cc",
     "webrtc_ip_handling.h",
   ]

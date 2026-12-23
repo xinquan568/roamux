@@ -21,18 +21,17 @@
 #   * roamux_browsertests' RoamuxFlagsEntriesTest (tier-2) asserts every expected
 #     row is present, rendered and usable on chrome://flags — extend its list.
 #
-# Rows (13 total: 11 FEATURE_VALUE_TYPE kill-switches for shipped features, 1
-# FEATURE_VALUE_TYPE experiment switch that ships DISABLED (roamux-proxy-config), and 1
-# SINGLE_VALUE_TYPE switch mirror):
+# Rows (13 total: 12 FEATURE_VALUE_TYPE kill-switches for shipped features
+# and 1 SINGLE_VALUE_TYPE switch mirror):
 #   roamux-bookmark-subfolder-groups, roamux-brave-style-profiles, roamux-edge-import,
 #   roamux-external-open-profile, roamux-initial-url, roamux-new-tab-position,
-#   roamux-proxy-config (roam-323; ships DISABLED — the E10 experiment switch),
+#   roamux-proxy-config (roam-326),
 #   roamux-refresh-all-initial-urls, roamux-signin-opt-in (switch; hidden by
 #   ShouldSkipConditionalFeatureEntry while kBraveStyleProfiles is off),
 #   roamux-tab-group-header-double-click-all (roam-322), roamux-tab-strip-position, roamux-tab-strip-toggle-shortcut, roamux-tab-visit-nav.
 #   kRoamuxSchemeAlias deliberately has no row (unchanged by roam-340).
 diff --git a/chrome/browser/about_flags.cc b/chrome/browser/about_flags.cc
-index 5a80584..3b4cefc 100644
+index 5a80584..f7f9a29 100644
 --- a/chrome/browser/about_flags.cc
 +++ b/chrome/browser/about_flags.cc
 @@ -7,6 +7,9 @@
@@ -45,7 +44,7 @@ index 5a80584..3b4cefc 100644
  #include <iterator>
  #include <map>
  #include <memory>
-@@ -5361,6 +5364,130 @@ constexpr char kEnterpriseIsolatedModeInternalName[] =
+@@ -5361,6 +5364,124 @@ constexpr char kEnterpriseIsolatedModeInternalName[] =
  
  // When adding a new choice, add it to the end of the list.
  const FeatureEntry kFeatureEntries[] = {
@@ -86,17 +85,11 @@ index 5a80584..3b4cefc 100644
 +     "tab strip, at the end of the current tab's group, or right after the "
 +     "current tab. Turn this off to remove the setting and use the default.",
 +     kOsMac, FEATURE_VALUE_TYPE(roamux::features::kNewTabPosition)},
-+    // Roamux (roam-323): the Settings > System per-profile proxy section (E10).
-+    // Ships DISABLED — an experiment switch, not a kill-switch: a persisted
-+    // `proxy` value keeps routing with the editor hidden, and roam-326 owns the
-+    // ownership/restore semantics a kill-switch needs.
++    // Roamux (roam-326): profile restore runs before proxy tracker creation.
 +    {"roamux-proxy-config", "Roamux: proxy for this profile",
-+     "Adds a Settings > System section that configures a proxy for this "
-+     "profile (system, direct, a single endpoint, or a PAC URL), writing "
-+     "Chromium's own proxy setting. While this is off the section is hidden and "
-+     "a proxy already saved from an earlier session keeps routing: to change or "
-+     "remove it, turn this back on, relaunch, and use Reset in Settings > "
-+     "System.",
++     "Adds proxy and WebRTC controls to Settings > System. Disable and "
++     "relaunch to hide the controls and restore each profile's previous "
++     "settings when it opens. Changes made elsewhere are preserved.",
 +     kOsMac, FEATURE_VALUE_TYPE(roamux::features::kRoamuxProxyConfig)},
 +    // Roamux (roam-31): developer mirror of
 +    // roamux.signin.optional_entry_point_enabled (E5). Functional sign-in
@@ -176,7 +169,7 @@ index 5a80584..3b4cefc 100644
  // Include generated flags for flag unexpiry; see //docs/flag_expiry.md and
  // //tools/flags/generate_unexpire_flags.py.
  #include "build/chromeos_buildflags.h"
-@@ -14549,6 +14676,12 @@ void GetStorage(Profile* profile, GetStorageCallback callback) {
+@@ -14549,6 +14670,12 @@ void GetStorage(Profile* profile, GetStorageCallback callback) {
  bool ShouldSkipConditionalFeatureEntry(const flags_ui::FlagsStorage* storage,
                                         const FeatureEntry& entry) {
    version_info::Channel channel = chrome::GetChannel();

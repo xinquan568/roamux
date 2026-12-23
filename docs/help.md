@@ -10,6 +10,39 @@ Chromium as possible.
 This page is the in-product help target — the "Get help with Roamux" row on
 `chrome://settings/help` lands here (roam-161).
 
+## Recover from a broken proxy offline
+
+You can open these browser pages even when websites won't load.
+
+1. Open `chrome://flags#roamux-proxy-config`.
+2. Set **Roamux: proxy for this profile** to **Disabled** and click **Relaunch**.
+3. Reopen each affected profile. Roamux restores the proxy and WebRTC settings
+   it replaced, leaving later changes from other tools in place. Policy and
+   extensions can still control routing.
+
+If you want to use the Mac's proxy settings instead of restoring an earlier
+proxy, leave the feature enabled and choose **Settings → System → Reset to
+this Mac's settings**. Reset leaves the WebRTC choice alone. This also works
+for proxies saved by older versions that have no restore record.
+
+If you can't use the flags page, quit Roamux completely with **Command-Q**.
+For a copy installed in Applications, run this in Terminal to disable the
+feature for this launch.
+
+```sh
+/Applications/Roamux.app/Contents/MacOS/Roamux --disable-features=RoamuxProxyConfig
+```
+
+If the previous proxy is also broken, quit again and add `--no-proxy-server`
+to that command for a temporary direct connection. Use this only if it's
+safe to connect without a proxy. Command-line switches apply to that launch.
+
+To locate your settings, open `chrome://version` and look for **Profile Path**.
+The file is `Preferences` inside that directory, typically
+`~/Library/Application Support/Chromium/Default/Preferences` on macOS.
+Other profiles may use a folder such as `Profile 1`. Quit Roamux before
+backing up the file. It contains private settings, so keep it out of bug reports.
+
 ## Reporting a problem
 
 Open an issue: **https://github.com/xinquan568/roamux/issues**

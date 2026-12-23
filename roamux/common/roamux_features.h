@@ -38,16 +38,13 @@ BASE_DECLARE_FEATURE(
                               // is the kill-switch, patch 0073 — historically 0066)
 BASE_DECLARE_FEATURE(
     kTabGroupHeaderDoubleClickAll);  // roam-322 — double-click a tab group
-BASE_DECLARE_FEATURE(kRoamuxProxyConfig);  // roam-323 — the Settings > System
-                                          // per-profile proxy section (SHIPS
-                                          // DISABLED; chrome://flags/
-                                          // #roamux-proxy-config is the
-                                          // experiment switch, patch 0073;
-                                          // graduation is roam-326)
                                      // header to collapse / expand ALL groups
                                      // (SHIPS ENABLED; chrome://flags/
                                      // #roamux-tab-group-header-double-click-all
                                      // is the kill-switch, patch 0073)
+// roam-326: Settings > System per-profile proxy controls, enabled by default.
+// chrome://flags/#roamux-proxy-config is the kill-switch (patches 0073, 0079).
+BASE_DECLARE_FEATURE(kRoamuxProxyConfig);
 BASE_DECLARE_FEATURE(
     kNewTabPosition);  // roam-277 — where Cmd+T / "+" / File > New Tab insert
                        // the new tab (prefs::kNewTabPosition: end of strip /
