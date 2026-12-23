@@ -546,8 +546,12 @@ def _make_fake_bin(bindir):
                 '  printf \'%s\' \'{"all_tests":[],"disabled_tests":[],"global_tags":[],"per_iteration_data":[{}],"test_locations":{}}\' > "${a#--test-launcher-summary-output=}" ;; esac; done\n'
                 'if [ -n "${ROAMUX_FAKE_SUITE_DIR:-}" ] && [ -f "${ROAMUX_FAKE_SUITE_DIR}/$name" ]; then\n'
                 '  . "${ROAMUX_FAKE_SUITE_DIR}/$name"\nfi\nexit 0\n')
+    # GNU cp on Linux has no APFS -c flag; translate -Rc to -a (preserves symlinks/mode like macOS
+    # cp -Rc) inside the fake builder so tier-1 hermetic tests run on ubuntu-latest (roam-385).
+    cp_exec = ('exec /bin/cp "$@"\n' if sys.platform == "darwin" else
+               'if [ "${1:-}" = "-Rc" ]; then shift; exec /bin/cp -a "$@"; fi\nexec /bin/cp "$@"\n')
     _write_exec(bindir / "cp",
-                'if [ -n "${ROAMUX_FAKE_CP:-}" ]; then . "${ROAMUX_FAKE_CP}"; fi\nexec /bin/cp "$@"\n')
+                'if [ -n "${ROAMUX_FAKE_CP:-}" ]; then . "${ROAMUX_FAKE_CP}"; fi\n' + cp_exec)
     _write_exec(bindir / "readlink",
                 'if [ -n "${ROAMUX_FAKE_READLINK:-}" ]; then . "${ROAMUX_FAKE_READLINK}"; fi\n'
                 'exec /usr/bin/readlink "$@"\n')

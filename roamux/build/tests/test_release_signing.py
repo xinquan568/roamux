@@ -445,6 +445,7 @@ class PackagingTest(unittest.TestCase):
         exe = extracted_app / "Contents" / "MacOS" / "Roamux"
         self.assertTrue(os.access(exe, os.X_OK), "exec bit lost")
 
+    @unittest.skipUnless(sys.platform == "darwin", "package_zip uses macOS ditto")
     def test_zip_preserves_symlinks_and_exec_bits(self):
         out = self.tmp / "Roamux.zip"
         package_roamux.package_zip(self.app, out)
