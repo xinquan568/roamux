@@ -13,6 +13,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/proxy_config/pref_proxy_config_tracker_impl.h"
 #include "components/proxy_config/proxy_config_dictionary.h"
@@ -38,12 +39,14 @@
 #include "net/url_request/redirect_info.h"
 #include "roamux/browser/proxy/proxy_config_builder.h"
 #include "roamux/browser/proxy/proxy_diagnostics.h"
+#include "roamux/browser/proxy/webrtc_ip_handling.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/proxy_lookup_client.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
+#include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
 #include "url/origin.h"
 
 namespace roamux {
@@ -445,6 +448,10 @@ void RoamuxProxyHandler::RegisterMessages() {
       "roamuxProxyReset", base::BindRepeating(&RoamuxProxyHandler::HandleReset,
                                               base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
+      "roamuxProxySetWebRtc",
+      base::BindRepeating(&RoamuxProxyHandler::HandleSetWebRtc,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
       "roamuxProxyRunDiagnostics",
       base::BindRepeating(&RoamuxProxyHandler::HandleRunDiagnostics,
                           base::Unretained(this)));
@@ -459,6 +466,11 @@ void RoamuxProxyHandler::OnJavascriptAllowed() {
   // change under the open page, and so can the prefs that decide whether those
   // rules are eligible at all.
   pref_change_registrar_.Init(profile_->GetPrefs());
+  // WebRTC changes neither invalidate diagnostics nor reset the proxy form.
+  pref_change_registrar_.Add(
+      ::prefs::kWebRTCIPHandlingPolicy,
+      base::BindRepeating(&RoamuxProxyHandler::OnWebRtcPrefChanged,
+                          base::Unretained(this)));
   const char* const watched[] = {
       proxy_config::prefs::kProxy,
       proxy_config::prefs::kProxyOverrideRules,
@@ -648,6 +660,48 @@ void RoamuxProxyHandler::HandleReset(const base::ListValue& args) {
   ResolveJavascriptCallback(args[0], ResetToSystem());
 }
 
+void RoamuxProxyHandler::HandleSetWebRtc(const base::ListValue& args) {
+  AllowJavascript();
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  if (args.size() == 2u && args[1].is_bool() && !profile_->IsOffTheRecord()) {
+    proxy::SetWebRtcUdpRestriction(*profile_->GetPrefs(), args[1].GetBool());
+  }
+  // Return the winner even if control changed while the message was in flight.
+  ResolveJavascriptCallback(args[0], WebRtcState());
+}
+
+base::DictValue RoamuxProxyHandler::WebRtcState() const {
+  const auto* pref =
+      profile_->GetPrefs()->FindPreference(::prefs::kWebRTCIPHandlingPolicy);
+  std::string owner = "default";
+  if (pref->IsManaged() || pref->IsManagedByCustodian()) {
+    owner = "policy";
+  } else if (pref->IsExtensionControlled()) {
+    owner = "extension";
+  } else if (!pref->IsUserModifiable()) {
+    owner = "command_line";
+  } else if (pref->IsUserControlled()) {
+    owner = "user";
+  } else if (pref->IsRecommended()) {
+    owner = "recommended";
+  }
+
+  base::DictValue state;
+  state.Set("owner", owner);
+  state.Set("enabled", pref->GetValue()->GetString() ==
+                           blink::kWebRTCIPHandlingDisableNonProxiedUdp);
+  state.Set("canEdit", pref->IsUserModifiable() && !profile_->IsOffTheRecord());
+  return state;
+}
+
+void RoamuxProxyHandler::OnWebRtcPrefChanged() {
+  if (IsJavascriptAllowed()) {
+    FireWebUIListener("roamux-proxy-webrtc-changed", WebRtcState());
+  }
+}
+
 base::DictValue RoamuxProxyHandler::BuildState() {
   PrefService* prefs = profile_->GetPrefs();
   const PrefService::Preference* pref =
@@ -655,6 +709,7 @@ base::DictValue RoamuxProxyHandler::BuildState() {
   const ProxyConfigDictionary dict(pref->GetValue()->GetDict().Clone());
 
   base::DictValue state;
+  state.Set("webRtc", WebRtcState());
   ProxyPrefs::ProxyMode mode = ProxyPrefs::MODE_SYSTEM;
   dict.GetMode(&mode);
   state.Set("mode", ModeToken(mode));

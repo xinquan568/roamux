@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# roam-323: the pure proxy-configuration validator/builder behind the Settings > System
-# proxy section. No //chrome dependency, so roamux_unittests can drive it directly (the
-# shortcut_registry precedent); the WebUI handler in //roamux/browser/ui/webui is its only
-# production caller.
+# Settings > System proxy helpers. No browser-layer dependency.
 
 source_set("proxy") {
   sources = [
@@ -10,11 +7,17 @@ source_set("proxy") {
     "proxy_config_builder.h",
     "proxy_diagnostics.cc",
     "proxy_diagnostics.h",
+    "webrtc_ip_handling.cc",
+    "webrtc_ip_handling.h",
   ]
   deps = [
     "//base",
+    "//chrome/common:constants",
+    "//components/prefs",
     "//components/proxy_config",
     "//net",
+    "//roamux/common",
+    "//third_party/blink/public/common",
     "//url",
   ]
 }
