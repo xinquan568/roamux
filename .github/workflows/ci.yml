@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   lint:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: SPDX Apache-2.0 headers on roamux/ sources
@@ -34,7 +34,7 @@ jobs:
     # roam-38 (§7.9): the CI MIRROR of the local hooks — runs the SAME checker scripts over the PR's
     # changed files (same --diff-filter=ACM as pre-commit) + commit-message syntax, so --no-verify
     # still fails at the PR. Fork-safe, no secrets, tier-1.
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,7 +77,7 @@ jobs:
   targeted-suite:
     # ROAMUX_CHROMIUM_DEPENDENT (announce): visible tier-2 status for every PR — where the Chromium
     # work runs, or exactly why it is skipped. Never fails; the work happens on self-hosted (roam-36).
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     steps:
       - name: Tier-2 status (visible, never a silent green)
         env:
