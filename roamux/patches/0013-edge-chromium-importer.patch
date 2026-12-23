@@ -21,7 +21,7 @@ index ed8e8bf..6b54590 100644
      "//components/bookmarks/common",
      "//components/favicon/core",
 diff --git a/chrome/browser/importer/importer_list.cc b/chrome/browser/importer/importer_list.cc
-index 1d7c9bc..84943c3 100644
+index 1d7c9bc..783c294 100644
 --- a/chrome/browser/importer/importer_list.cc
 +++ b/chrome/browser/importer/importer_list.cc
 @@ -21,6 +21,13 @@
@@ -44,8 +44,8 @@ index 1d7c9bc..84943c3 100644
  #if BUILDFLAG(IS_MAC)
 +// Roamux (roam-15): flag-gated detection of a macOS Chromium-Edge profile.
 +// The Application-Support root comes from DIR_APP_DATA so tests can override it
-+// hermetically (ScopedPathOverride). Advertises only the NON-SECRET items;
-+// passwords/cookies are roam-16.
++// hermetically (ScopedPathOverride). The picker offers bookmarks, history,
++// search engines and autofill form data.
 +void DetectRoamuxEdgeProfiles(
 +    std::vector<user_data_importer::SourceProfile>* profiles) {
 +  if (!base::FeatureList::IsEnabled(roamux::features::kEdgeImport)) {

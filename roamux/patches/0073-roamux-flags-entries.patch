@@ -32,7 +32,7 @@
 #   roamux-tab-group-header-double-click-all (roam-322), roamux-tab-strip-position, roamux-tab-strip-toggle-shortcut, roamux-tab-visit-nav.
 #   kRoamuxSchemeAlias deliberately has no row (unchanged by roam-340).
 diff --git a/chrome/browser/about_flags.cc b/chrome/browser/about_flags.cc
-index 5a80584..b4c8ebe 100644
+index 5a80584..3b4cefc 100644
 --- a/chrome/browser/about_flags.cc
 +++ b/chrome/browser/about_flags.cc
 @@ -7,6 +7,9 @@
@@ -151,9 +151,9 @@ index 5a80584..b4c8ebe 100644
 +     "them in most-recently-used order.",
 +     kOsMac | kOsWin | kOsLinux,
 +     FEATURE_VALUE_TYPE(roamux::features::kTabVisitNav)},
-+    // Roamux (roam-190): E3 Microsoft Edge import, shipped default-on and
-+    // user-toggleable here. macOS-only: the importer reads macOS Edge
-+    // profiles and Keychain secrets.
++    // Microsoft Edge import is enabled by default on macOS. It reads
++    // bookmarks, history, search engines and autofill form data from the
++    // Edge profile without accessing the Keychain.
 +    {"roamux-edge-import", "Roamux: import from Microsoft Edge",
 +     "Adds Microsoft Edge as a source in the import-data dialog on macOS.",
 +     kOsMac, FEATURE_VALUE_TYPE(roamux::features::kEdgeImport)},
