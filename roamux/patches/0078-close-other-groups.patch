@@ -1,0 +1,156 @@
+# roam-364: add Close Other Groups after Close group in both editor layouts.
+# Snapshot the other groups in strip order and use M159's Close group path
+# for each one so saved groups remain saved. Leave loose and pinned tabs alone.
+#
+# ORDERING: after 0077 (chrome/app/generated_resources.grd), using the applied tree.
+# RETIREMENT: remove when Chromium ships an equivalent group header command.
+# Regression: CloseOtherGroupsTest.* and */RoamuxCloseOtherGroupsTest.*.
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 59bde60..f128528 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -12244,6 +12244,9 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+       <message name="IDS_TAB_GROUP_HEADER_CXMENU_CLOSE_GROUP" desc="The label of the tab group header context menu item for closing all tabs in the current group.">
+         Close group
+       </message>
++      <message name="IDS_ROAMUX_TAB_GROUP_HEADER_CXMENU_CLOSE_OTHER_GROUPS" desc="Tab group header menu item that closes the other groups in this window, leaving ungrouped tabs open.">
++        Close Other Groups
++      </message>
+       <message name="IDS_TAB_GROUP_HEADER_CXMENU_DELETE_GROUP" desc="The label of the tab group header context menu item for deleting all tabs in the current group.">
+         Delete group
+       </message>
+diff --git a/chrome/browser/ui/views/tabs/groups/BUILD.gn b/chrome/browser/ui/views/tabs/groups/BUILD.gn
+index 9ed8883..867210d 100644
+--- a/chrome/browser/ui/views/tabs/groups/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/groups/BUILD.gn
+@@ -96,6 +96,7 @@ source_set("impl") {
+     "//components/strings",
+     "//components/tabs:public",
+     "//components/vector_icons",
++    "//roamux/browser/tabs",
+     "//skia",
+     "//third_party/icu",
+     "//ui/accessibility:ax_enums_mojo",
+diff --git a/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.cc b/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.cc
+index b243966..7658319 100644
+--- a/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.cc
++++ b/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.cc
+@@ -78,6 +78,7 @@
+ #include "components/tab_groups/tab_group_visual_data.h"
+ #include "components/tabs/public/tab_group.h"
+ #include "components/vector_icons/vector_icons.h"
++#include "roamux/browser/tabs/close_other_groups.h"
+ #include "tab_group_editor_bubble_view.h"
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "ui/base/accelerators/accelerator.h"
+@@ -361,6 +362,14 @@ TabGroupEditorBubbleView::TabGroupEditorBubbleView(
+ // TabStripModelObserver:
+ void TabGroupEditorBubbleView::OnTabGroupChanged(const TabGroupChange& change) {
+   if (change.group != group_) {
++    if (change.type == TabGroupChange::kCreated ||
++        change.type == TabGroupChange::kClosed) {
++      if (auto* button =
++              GetViewByID(TAB_GROUP_HEADER_CXMENU_CLOSE_OTHER_GROUPS)) {
++        button->SetEnabled(
++            !roamux::tabs::CollectOtherGroups(*change.model, group_).empty());
++      }
++    }
+     return;
+   }
+ 
+@@ -622,6 +631,7 @@ void TabGroupEditorBubbleView::RebuildMenuContents() {
+     AddChildView(BuildSeparator());
+     simple_menu_items_.push_back(AddChildView(BuildUngroupButton()));
+     simple_menu_items_.push_back(AddChildView(BuildCloseGroupButton()));
++    simple_menu_items_.push_back(AddChildView(BuildCloseOtherGroupsButton()));
+   } else {
+     simple_menu_items_.push_back(AddChildView(BuildNewTabInGroupButton()));
+     if (base::FeatureList::IsEnabled(tabs::kTabGroupHome)) {
+@@ -654,6 +664,7 @@ void TabGroupEditorBubbleView::RebuildMenuContents() {
+     }
+ 
+     simple_menu_items_.push_back(AddChildView(BuildCloseGroupButton()));
++    simple_menu_items_.push_back(AddChildView(BuildCloseOtherGroupsButton()));
+     if (base::FeatureList::IsEnabled(features::kGlicTabGroups)) {
+       AddChildView(BuildSeparator());
+       simple_menu_items_.push_back(AddChildView(BuildAskGeminiButton()));
+@@ -841,6 +852,24 @@ TabGroupEditorBubbleView::BuildCloseGroupButton() {
+   return menu_item;
+ }
+ 
++std::unique_ptr<views::LabelButton>
++TabGroupEditorBubbleView::BuildCloseOtherGroupsButton() {
++  auto button = CreateMenuItem(
++      TAB_GROUP_HEADER_CXMENU_CLOSE_OTHER_GROUPS,
++      l10n_util::GetStringUTF16(
++          IDS_ROAMUX_TAB_GROUP_HEADER_CXMENU_CLOSE_OTHER_GROUPS),
++      base::BindRepeating(&TabGroupEditorBubbleView::CloseOtherGroupsPressed,
++                          base::Unretained(this)),
++      ui::ImageModel::FromVectorIcon(features::IsRoundedIconsEnabled()
++                                         ? kTabCloseIcon
++                                         : kCloseGroupRefreshOldIcon,
++                                     ui::kColorMenuIcon, kDefaultIconSize));
++  const auto groups =
++      roamux::tabs::CollectOtherGroups(*browser_->GetTabStripModel(), group_);
++  button->SetEnabled(!groups.empty());
++  return button;
++}
++
+ std::unique_ptr<views::LabelButton>
+ TabGroupEditorBubbleView::BuildDeleteGroupButton() {
+   std::unique_ptr<views::LabelButton> delete_group_menu_item = CreateMenuItem(
+@@ -1103,6 +1132,26 @@ void TabGroupEditorBubbleView::CloseGroupPressed() {
+   }
+ }
+ 
++void TabGroupEditorBubbleView::CloseOtherGroupsPressed() {
++  // Closing the active tab can dismiss the editor. Snapshot IDs and avoid
++  // accessing the bubble after the first close.
++  auto widget = GetWidget()->GetWeakPtr();
++  auto browser = browser_->GetWeakPtr();
++  const auto keep = group_;
++  const auto groups =
++      roamux::tabs::CollectOtherGroups(*browser_->GetTabStripModel(), keep);
++  for (const auto& group : groups) {
++    if (!browser || !browser->GetTabStripModel()->IsPersistableTabGroup(keep)) {
++      break;
++    }
++    // Use Close group, never Delete group. The model rechecks the target.
++    browser->GetTabStripModel()->CloseAllTabsInGroup(group);
++  }
++  if (widget) {
++    widget->Close();
++  }
++}
++
+ void TabGroupEditorBubbleView::DeleteGroupPressed() {
+   base::RecordAction(
+       base::UserMetricsAction("TabGroups_TabGroupBubble_DeleteGroup"));
+diff --git a/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h b/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h
+index 5b1952a..080e95d 100644
+--- a/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h
++++ b/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h
+@@ -66,6 +66,7 @@ class TabGroupEditorBubbleView : public views::BubbleDialogDelegateView,
+   static constexpr int TAB_GROUP_HEADER_CXMENU_FOCUS_GROUP = 12;
+   static constexpr int TAB_GROUP_HEADER_CXMENU_HOME = 13;
+   static constexpr int TAB_GROUP_HEADER_CXMENU_ASK_GEMINI = 14;
++  static constexpr int TAB_GROUP_HEADER_CXMENU_CLOSE_OTHER_GROUPS = 15;
+ 
+   // The default size of icons displayed in the tab group editor bubble menu.
+   static constexpr int kDefaultIconSize = 16;
+@@ -140,6 +141,7 @@ class TabGroupEditorBubbleView : public views::BubbleDialogDelegateView,
+   std::unique_ptr<views::LabelButton> BuildAskGeminiButton();
+   std::unique_ptr<views::LabelButton> BuildUngroupButton();
+   std::unique_ptr<views::LabelButton> BuildCloseGroupButton();
++  std::unique_ptr<views::LabelButton> BuildCloseOtherGroupsButton();
+   std::unique_ptr<views::LabelButton> BuildDeleteGroupButton();
+   std::unique_ptr<views::LabelButton> BuildLeaveGroupButton();
+   std::unique_ptr<views::LabelButton> BuildMoveGroupToNewWindowButton();
+@@ -155,6 +157,7 @@ class TabGroupEditorBubbleView : public views::BubbleDialogDelegateView,
+   void UngroupPressed();
+   void ShareOrManagePressed();
+   void CloseGroupPressed();
++  void CloseOtherGroupsPressed();
+   void DeleteGroupPressed();
+   void LeaveGroupPressed();
+   void MoveGroupToNewWindowPressed();
