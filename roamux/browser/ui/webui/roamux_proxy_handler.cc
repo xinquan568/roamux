@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
@@ -39,7 +40,9 @@
 #include "net/url_request/redirect_info.h"
 #include "roamux/browser/proxy/proxy_config_builder.h"
 #include "roamux/browser/proxy/proxy_diagnostics.h"
+#include "roamux/browser/proxy/proxy_kill_switch.h"
 #include "roamux/browser/proxy/webrtc_ip_handling.h"
+#include "roamux/common/roamux_features.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
@@ -314,13 +317,13 @@ class RoamuxProxyHandler::DiagnosticsRun
             setting:
               "This request only happens on an explicit button press in "
               "Settings > System, and the whole section is behind the "
-              "RoamuxProxyConfig feature flag, which ships disabled."
+              "RoamuxProxyConfig feature flag, enabled by default."
             policy_exception_justification:
               "Not implemented: the request happens only on an explicit button "
               "press, carries no body and no site credentials, and goes only to "
               "the address the user typed. The ProxyMode, ProxyServer and "
               "ProxyPacUrl policies already govern the proxy it is sent through, "
-              "and the whole section is behind a feature flag that ships off."
+              "and disabling RoamuxProxyConfig removes the section."
           })anno"));
     loader_->SetTimeoutDuration(base::Seconds(5));
     // Non-2xx bodies are results, not errors to swallow.
@@ -437,6 +440,10 @@ RoamuxProxyHandler::RoamuxProxyHandler(Profile* profile) : profile_(profile) {}
 RoamuxProxyHandler::~RoamuxProxyHandler() = default;
 
 void RoamuxProxyHandler::RegisterMessages() {
+  // SettingsUI constructs the handler even when the section is hidden.
+  if (!base::FeatureList::IsEnabled(features::kRoamuxProxyConfig)) {
+    return;
+  }
   web_ui()->RegisterMessageCallback(
       "roamuxProxyGetState",
       base::BindRepeating(&RoamuxProxyHandler::HandleGetState,
@@ -850,10 +857,9 @@ base::DictValue RoamuxProxyHandler::Commit(const base::DictValue& fields) {
     return Error(outcome.field, outcome.reason);
   }
   if (outcome.clear_pref) {
-    prefs->ClearPref(proxy_config::prefs::kProxy);
+    proxy::ResetProxyToSystem(*prefs);
   } else {
-    prefs->Set(proxy_config::prefs::kProxy,
-               base::Value(std::move(*outcome.dict)));
+    proxy::WriteProxyConfig(*prefs, std::move(*outcome.dict));
   }
   return base::DictValue();
 }
@@ -864,7 +870,7 @@ base::DictValue RoamuxProxyHandler::ResetToSystem() {
   }
   // Reset stays available even when a layer above us controls routing: it
   // removes OUR value, and the state then reports whatever still controls it.
-  profile_->GetPrefs()->ClearPref(proxy_config::prefs::kProxy);
+  proxy::ResetProxyToSystem(*profile_->GetPrefs());
   return base::DictValue();
 }
 

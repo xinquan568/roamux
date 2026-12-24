@@ -1852,9 +1852,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionFlagOffTest,
 
 class RoamuxProxyCompiledDefaultTest : public test::RoamuxBrowserTest {};
 
-IN_PROC_BROWSER_TEST_F(RoamuxProxyCompiledDefaultTest, FeatureShipsDisabled) {
-  EXPECT_FALSE(base::FeatureList::IsEnabled(features::kRoamuxProxyConfig))
-      << "roam-323 lands default-OFF; graduation is roam-326";
+IN_PROC_BROWSER_TEST_F(RoamuxProxyCompiledDefaultTest, FeatureShipsEnabled) {
+  EXPECT_TRUE(base::FeatureList::IsEnabled(features::kRoamuxProxyConfig));
 }
 
 }  // namespace

@@ -31,8 +31,12 @@ TEST_F(WebRtcIpHandlingTest, RestrictsOnlyWebRtcAndRestoresAbsence) {
   SetWebRtcUdpRestriction(service_, true);
   expected.SetByDottedPath(kWebRTCIPHandlingPolicy,
                            blink::kWebRTCIPHandlingDisableNonProxiedUdp);
-  expected.SetByDottedPath(prefs::kWebRtcIpHandlingBackup,
-                           base::DictValue().Set("absent", true));
+  expected.SetByDottedPath(
+      prefs::kWebRtcIpHandlingBackup,
+      base::DictValue()
+          .Set("owned", true)
+          .Set("has_prior", false)
+          .Set("written", blink::kWebRTCIPHandlingDisableNonProxiedUdp));
   EXPECT_EQ(expected,
             service_.GetPreferenceValues(PrefService::INCLUDE_DEFAULTS));
 

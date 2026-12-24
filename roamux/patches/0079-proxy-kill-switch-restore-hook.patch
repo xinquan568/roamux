@@ -1,0 +1,39 @@
+# roam-326: restore the two user settings when a profile first needs networking.
+# The profile tracker reads kProxy in its constructor. Leave Local State alone.
+# ORDERING: independent of 0001..0078. Profile prefs registered via 0004.
+# RETIREMENT: remove with RoamuxProxyConfig after migrating owned profiles.
+# Regression: ProxyKillSwitchTest.*, RoamuxProxyKillSwitch*Test.*.
+diff --git a/chrome/browser/net/BUILD.gn b/chrome/browser/net/BUILD.gn
+index d636137..0bf4d00 100644
+--- a/chrome/browser/net/BUILD.gn
++++ b/chrome/browser/net/BUILD.gn
+@@ -224,6 +224,7 @@
+     "//components/variations/net",
+     "//components/webui/flags",
+     "//crypto",
++    "//roamux/browser/proxy",
+     "//sandbox/policy",
+     "//services/network:network_service",
+     "//services/strings",
+diff --git a/chrome/browser/net/proxy_config_monitor.cc b/chrome/browser/net/proxy_config_monitor.cc
+index 387102a..8086ae5 100644
+--- a/chrome/browser/net/proxy_config_monitor.cc
++++ b/chrome/browser/net/proxy_config_monitor.cc
+@@ -19,6 +19,7 @@
+ #include "content/public/browser/browser_thread.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "mojo/public/cpp/bindings/pending_remote.h"
++#include "roamux/browser/proxy/proxy_kill_switch.h"
+ #include "services/network/public/mojom/network_context.mojom.h"
+ 
+ #if BUILDFLAG(ENTERPRISE_PROXY)
+@@ -55,6 +56,9 @@
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+   if (!pref_proxy_config_tracker_) {
++    // Roamux (roam-326): restore before the tracker reads its initial config.
++    roamux::proxy::RestoreIfFlagDisabled(profile->GetPrefs());
++
+     enterprise_net::EnterpriseProxyService* enterprise_proxy_service = nullptr;
+ #if BUILDFLAG(ENTERPRISE_PROXY)
+     enterprise_proxy_service =

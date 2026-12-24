@@ -23,7 +23,8 @@ inline constexpr char kSigninOptionalEntryPoint[] =
     "roamux.signin.optional_entry_point_enabled";  // E5 (Q(i3)-C, default off)
 inline constexpr char kShortcutBindings[] =
     "roamux.shortcuts";  // E2/E4 (§4.3 rebinds; dict command-key -> chord)
-// Present only while we have a user-layer WebRTC setting to restore.
+// Local ownership records for the two independent Settings > System controls.
+inline constexpr char kProxyConfigBackup[] = "roamux.proxy.config_backup";
 inline constexpr char kWebRtcIpHandlingBackup[] =
     "roamux.proxy.webrtc_ip_handling_backup";
 
