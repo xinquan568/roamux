@@ -5,10 +5,14 @@
 #ifndef ROAMUX_BROWSER_TABS_REFRESH_ALL_INITIAL_URLS_COMMAND_H_
 #define ROAMUX_BROWSER_TABS_REFRESH_ALL_INITIAL_URLS_COMMAND_H_
 
+#include "base/memory/weak_ptr.h"
+
 class Browser;
 class BrowserWindowInterface;
 
 namespace roamux::tabs {
+
+class InitialUrlRefreshRun;
 
 // Enabled-state for the command (plan §4.6). Deliberately a COARSE, STATIC
 // condition: the flag is on and this is a normal tabbed window. It is
@@ -30,6 +34,10 @@ bool CanRefreshAllInitialUrls(const BrowserWindowInterface* browser);
 // alone because it is already navigating). No-op when
 // CanRefreshAllInitialUrls is false.
 void RefreshAllInitialUrls(BrowserWindowInterface* browser);
+
+// Observe retirement even when the window itself is closed during a run.
+base::WeakPtr<InitialUrlRefreshRun> GetInitialUrlRefreshRunForTesting(
+    BrowserWindowInterface* browser);
 
 }  // namespace roamux::tabs
 

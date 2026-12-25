@@ -90,4 +90,10 @@ void RefreshAllInitialUrls(BrowserWindowInterface* browser) {
   raw->Start();
 }
 
+base::WeakPtr<InitialUrlRefreshRun> GetInitialUrlRefreshRunForTesting(
+    BrowserWindowInterface* browser) {
+  auto it = Runs().find(browser);
+  return it == Runs().end() ? nullptr : it->second->AsWeakPtr();
+}
+
 }  // namespace roamux::tabs

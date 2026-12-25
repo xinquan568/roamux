@@ -6,9 +6,6 @@
 // re-exposes on restart (PRE_ test); flag-off is upstream-identical.
 // TDD/P6: authored and run RED against the unpatched tree before patch 0023.
 
-#include <string>
-
-#include "base/strings/stringprintf.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
@@ -37,30 +34,6 @@
 
 namespace roamux {
 namespace {
-
-// Deep-queries open shadow roots for a tag name, polling (Polymer stamps
-// asynchronously). Resolves true iff an element with the tag exists within
-// the deadline. Same idiom as roamux_tab_strip_position_settings_browsertest.
-constexpr char kWaitForTagScript[] = R"(
-    (async () => {
-      const deepQueryTag = (root, tag) => {
-        if (root.querySelector(tag)) return true;
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot && deepQueryTag(el.shadowRoot, tag)) return true;
-        }
-        return false;
-      };
-      for (let i = 0; i < %d; i++) {
-        if (deepQueryTag(document, '%s')) return true;
-        await new Promise(r => setTimeout(r, 100));
-      }
-      return false;
-    })();
-)";
-
-std::string WaitForTagScript(const std::string& tag, int attempts) {
-  return base::StringPrintf(kWaitForTagScript, attempts, tag.c_str());
-}
 
 class RoamuxSigninSurfaceSweepTest : public roamux::test::RoamuxBrowserTest {
  public:
@@ -124,10 +97,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninSurfaceSweepTest,
                                            GURL("chrome://settings/people")));
   content::WebContents* settings =
       browser()->tab_strip_model()->GetActiveWebContents();
-  EXPECT_EQ(false,
-            content::EvalJs(settings,
-                            WaitForTagScript("settings-sync-account-control",
-                                             /*attempts=*/20)));
+  EXPECT_EQ(false, content::EvalJs(settings, test::WebUiScript(R"(
+      const page = () => deepQuery('settings-people-page');
+      if (!await waitUntil(() => page()?.syncStatus)) return 'no-sync-status';
+      await page().updateComplete;
+      return !!deepQuery('settings-sync-account-control');
+  )")));
 }
 
 // Two profiles, same site: cookies never leak across (inherited isolation

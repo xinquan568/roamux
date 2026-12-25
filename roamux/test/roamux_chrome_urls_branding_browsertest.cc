@@ -21,12 +21,9 @@ namespace {
 // Waits for the lit app to render its fetched URL list, then returns the
 // requested probe as a string. The list arrives over mojo after first paint,
 // so poll the shadow DOM rather than asserting immediately.
-constexpr char kProbeScript[] = R"((async () => {
+constexpr char kProbeScript[] = R"(
   const app = document.querySelector('chrome-urls-app');
-  for (let i = 0; i < 200; i++) {
-    if (app.shadowRoot.querySelectorAll('ul li a[href]').length > 0) break;
-    await new Promise(r => setTimeout(r, 50));
-  }
+  await waitUntil(() => app.shadowRoot.querySelector('ul li a[href]'));
   const title = app.shadowRoot.querySelector('h2').textContent;
   // First real (non-self) link: href carries the destination, textContent
   // the display branding.
@@ -45,7 +42,7 @@ constexpr char kProbeScript[] = R"((async () => {
     href: link ? link.getAttribute('href') : '',
     cmd: cmd,
   });
-})())";
+)";
 
 class RoamuxChromeUrlsBrandingBrowserTest
     : public roamux::test::RoamuxBrowserTest {
@@ -67,7 +64,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxChromeUrlsBrandingBrowserTest,
   ASSERT_TRUE(
       content::NavigateToURL(web_contents(), GURL("chrome://chrome-urls")));
   const std::string probe =
-      content::EvalJs(web_contents(), kProbeScript).ExtractString();
+      content::EvalJs(web_contents(), test::WebUiScript(kProbeScript))
+          .ExtractString();
   EXPECT_NE(probe.find("\"title\":\"List of Roamux URLs\""), std::string::npos)
       << probe;
   EXPECT_NE(probe.find("\"text\":\"roamux://"), std::string::npos) << probe;
@@ -93,7 +91,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxChromeUrlsBrandingFlagOffBrowserTest,
   content::WebContents* wc =
       browser()->tab_strip_model()->GetActiveWebContents();
   ASSERT_TRUE(content::NavigateToURL(wc, GURL("chrome://chrome-urls")));
-  const std::string probe = content::EvalJs(wc, kProbeScript).ExtractString();
+  const std::string probe =
+      content::EvalJs(wc, test::WebUiScript(kProbeScript)).ExtractString();
   EXPECT_NE(probe.find("\"title\":\"List of Chrome URLs\""), std::string::npos)
       << probe;
   EXPECT_EQ(probe.find("roamux://"), std::string::npos) << probe;

@@ -63,20 +63,13 @@ constexpr char kPrelude[] = R"(
 )";
 
 std::string Poll(const std::string& condition) {
-  return base::StringPrintf(
-      R"((function() { %s
-           return new Promise(resolve => {
-             const t0 = Date.now();
-             (function poll() {
-               let ok = false;
-               try { ok = !!(%s); } catch (e) {}
-               if (ok) return resolve(true);
-               if (Date.now() - t0 > 8000) return resolve(false);
-               setTimeout(poll, 50);
-             })();
-           });
-         })())",
-      kPrelude, condition.c_str());
+  return test::WebUiScript(base::StringPrintf(R"(
+      %s
+      return waitUntil(() => {
+        try { return !!(%s); } catch (e) { return false; }
+      }, 8000);
+  )",
+                                              kPrelude, condition.c_str()));
 }
 
 SUAppcastItem* MakeItem() {

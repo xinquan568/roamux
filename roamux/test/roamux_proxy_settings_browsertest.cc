@@ -1168,79 +1168,22 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyAuthTest,
 
 constexpr char kSectionId[] = "roamuxProxySection";
 
-// Polls open shadow roots for an id, because Polymer stamps dom-if templates
-// asynchronously.
-constexpr char kWaitForIdScript[] = R"(
-    (async () => {
-      const deepQuery = (root, id) => {
-        const direct = root.querySelector('#' + id);
-        if (direct) return direct;
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) {
-            const hit = deepQuery(el.shadowRoot, id);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      for (let i = 0; i < %d; i++) {
-        if (deepQuery(document, '%s')) return true;
-        await new Promise(r => setTimeout(r, 100));
-      }
-      return false;
-    })();
-)";
-
-// Runs `body` inside the section's own shadow root, with these bound:
-//   $(id)      -> a control of the section
-//   text(id)   -> its rendered text, trimmed
-//   settle()   -> yields a few frames, for a binding or a round trip to land
-//   waitUntil(fn) -> polls fn for up to 10s
-constexpr char kInSectionScript[] = R"(
-    (async () => {
-      const deepQuery = (root, id) => {
-        const direct = root.querySelector('#' + id);
-        if (direct) return direct;
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) {
-            const hit = deepQuery(el.shadowRoot, id);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      let section = null;
-      for (let i = 0; i < 100 && !section; i++) {
-        section = deepQuery(document, 'roamuxProxySection');
-        if (!section) await new Promise(r => setTimeout(r, 100));
-      }
-      if (!section) return 'missing-section';
-      const $ = id => section.shadowRoot.querySelector('#' + id);
-      const text = id => { const el = $(id); return el ? el.textContent.trim() : ''; };
-      const settle = async () => {
-        for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 50));
-      };
-      const waitUntil = async (fn) => {
-        for (let i = 0; i < 100; i++) {
-          if (fn()) return true;
-          await new Promise(r => setTimeout(r, 100));
-        }
-        return false;
-      };
-      // The section renders once the browser has answered roamuxProxyGetState.
-      if (!await waitUntil(() => !!text('roamuxProxyOwner'))) {
-        return 'no-state';
-      }
-      %s
-    })();
-)";
-
-std::string WaitForIdScript(const std::string& id, int attempts) {
-  return base::StringPrintf(kWaitForIdScript, attempts, id.c_str());
-}
-
 std::string InSectionScript(const std::string& body) {
-  return base::StringPrintf(kInSectionScript, body.c_str());
+  return test::WebUiScript(R"(
+      const findSection = () => deepQuery('#roamuxProxySection');
+      if (!await waitUntil(findSection)) return 'missing-section';
+      const section = findSection();
+      const $ = id => section.shadowRoot.querySelector('#' + id);
+      const text = id => $(id)?.textContent.trim() || '';
+      if (!await waitUntil(() => text('roamuxProxyOwner'))) return 'no-state';
+      // Apply and Reset fetch fresh state even if the visible values are
+      // unchanged. Wait for that answer before inspecting the owner or prefs.
+      const clickAndWaitForState = async id => {
+        const previous = section.state_;
+        $(id).click();
+        return waitUntil(() => section.state_ !== previous);
+      };
+  )" + body);
 }
 
 // Chooses a mode in the real selector, exactly as a user would.
@@ -1248,7 +1191,7 @@ constexpr char kChooseMode[] = R"(
       const mode = $('roamuxProxyMode');
       mode.value = '%s';
       mode.dispatchEvent(new Event('change'));
-      await settle();
+      await nextRender();
 )";
 
 class RoamuxProxySectionDomTest : public RoamuxProxyHandlerTest {
@@ -1259,11 +1202,10 @@ class RoamuxProxySectionDomTest : public RoamuxProxyHandlerTest {
     content::WebContents* web_contents =
         browser()->tab_strip_model()->GetActiveWebContents();
     // The page is interactive once a stock System row is stamped.
+    EXPECT_EQ(true, content::EvalJs(web_contents, test::WaitForIdScript(
+                                                      "hardwareAcceleration")));
     EXPECT_EQ(true,
-              content::EvalJs(web_contents,
-                              WaitForIdScript("hardwareAcceleration", 100)));
-    EXPECT_EQ(true,
-              content::EvalJs(web_contents, WaitForIdScript(kSectionId, 100)));
+              content::EvalJs(web_contents, test::WaitForIdScript(kSectionId)));
     return web_contents;
   }
 
@@ -1359,7 +1301,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
 IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
                        SectionIsPresentWithTheFlagOn) {
   EXPECT_EQ(true, content::EvalJs(NavigateToSystemSettings(),
-                                  WaitForIdScript(kSectionId, 100)));
+                                  test::WaitForIdScript(kSectionId)));
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
@@ -1420,8 +1362,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
         return 'shown: ' + shown.join('|');
       }
       // Apply again, touching nothing: the stored configuration must survive.
-      $('roamuxProxyApply').click();
-      await settle();
+      if (!await clickAndWaitForState('roamuxProxyApply')) return 'no-refresh';
       return 'ok';
   )";
   EXPECT_EQ("ok", content::EvalJs(web_contents, InSectionScript(body)));
@@ -1458,7 +1399,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
       const scheme = $('roamuxProxyScheme');
       scheme.value = 'https';
       scheme.dispatchEvent(new Event('change'));
-      await settle();
+      await nextRender();
       const shown = [$('roamuxProxyHost').value, $('roamuxProxyPort').value,
                      $('roamuxProxyBypass').value];
       if (shown.join('|') !== 'typed.example|2222|*.typed.example') {
@@ -1724,8 +1665,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionPolicyDomTest,
         return 'host: ' + $('roamuxProxyHost').value;
       }
       // Reset is the one thing still usable: it removes OUR value.
-      $('roamuxProxyReset').click();
-      await settle();
+      if (!await clickAndWaitForState('roamuxProxyReset')) return 'no-refresh';
       return text('roamuxProxyOwner');
   )";
   const std::string owner =
@@ -1768,8 +1708,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
         return 'apply-still-enabled';
       }
       if ($('roamuxProxyReset').disabled) return 'reset-disabled';
-      $('roamuxProxyReset').click();
-      await settle();
+      if (!await clickAndWaitForState('roamuxProxyReset')) return 'no-refresh';
       return text('roamuxProxyOwner');
   )";
   const std::string owner =
@@ -1842,10 +1781,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionFlagOffTest,
                                            GURL("chrome://settings/system")));
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
-  EXPECT_EQ(true, content::EvalJs(web_contents, WaitForIdScript("proxy", 100)))
+  EXPECT_EQ(true, content::EvalJs(web_contents, test::WaitForIdScript("proxy")))
       << "upstream's stock proxy row must be untouched when the flag is off";
   EXPECT_EQ(false,
-            content::EvalJs(web_contents, WaitForIdScript(kSectionId, 5)));
+            content::EvalJs(web_contents, test::HasIdScript(kSectionId)));
 }
 
 // ---- the one unpinned sentinel --------------------------------------------

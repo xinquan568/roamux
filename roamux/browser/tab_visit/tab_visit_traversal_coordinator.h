@@ -78,6 +78,12 @@ class TabVisitTraversalCoordinator : public KeyedService {
   // pure controller's gesture_active(), which clears mid-Settle).
   bool IsTraversalActive() const { return traversal_active_; }
 
+  void FireDebounceTimerForTesting() {
+    if (debounce_timer_.IsRunning()) {
+      debounce_timer_.FireNow();
+    }
+  }
+
   // roam-26: true once the persisted uid-journal has been loaded into the MRU
   // commit-log at startup. `AddJournalLoadedCallback` runs `cb` immediately if
   // the load already completed, else on completion — a per-window watcher uses

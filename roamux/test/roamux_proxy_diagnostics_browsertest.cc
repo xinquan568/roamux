@@ -16,10 +16,10 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
 #include "base/synchronization/lock.h"
-#include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -30,7 +30,10 @@
 #include "components/proxy_config/proxy_config_dictionary.h"
 #include "components/proxy_config/proxy_config_pref_names.h"
 #include "content/public/browser/network_service_util.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_web_ui.h"
@@ -694,7 +697,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsTest, AHangingPacScriptTimesOut) {
   SetPacProxy(origin_.GetURL("origin.example", "/hang").spec(),
               /*mandatory=*/true);
   auto handler = MakeHandler();
-  const base::DictValue result = Run(handler.get(), 9, DestinationUrl());
+  base::DictValue result;
+  {
+    auto deadline = RoamuxProxyHandler::SetDiagnosticsDeadlineForTesting(
+        base::Milliseconds(20));
+    result = Run(handler.get(), 9, DestinationUrl());
+  }
   EXPECT_EQ("timed_out", ReadoutState(result, "lookup"));
   EXPECT_EQ("timed_out", ReadoutReason(result, "lookup"));
   // The section is still usable afterwards: a second run answers.
@@ -758,12 +766,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsTest,
         result = std::move(value);
         loop.Quit();
       }));
-  // Give the headers time to arrive, then stop the run. The body never comes,
-  // so without the early terminal assignment this would settle as interrupted.
-  base::RunLoop settle;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, settle.QuitClosure(), base::Milliseconds(500));
-  settle.Run();
+  // Synchronize on headers, independently of how the challenge is classified.
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return handler->HasResponseHeadersForTesting(); }));
   handler->CancelDiagnosticsForTesting(21);
   loop.Run();
   EXPECT_EQ("auth_required", ReadoutReason(result, "request"))
@@ -883,47 +888,26 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsTest,
 // user, or a Run button that starts work on page load. These drive
 // chrome://settings/system itself.
 
-constexpr char kDiagScript[] = R"(
-    (async () => {
-      const deepQuery = (root, id) => {
-        const direct = root.querySelector('#' + id);
-        if (direct) return direct;
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) {
-            const hit = deepQuery(el.shadowRoot, id);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      let section = null;
-      for (let i = 0; i < 100 && !section; i++) {
-        section = deepQuery(document, 'roamuxProxySection');
-        if (!section) await new Promise(r => setTimeout(r, 100));
-      }
-      if (!section) return 'missing-section';
-      const $ = id => section.shadowRoot.querySelector('#' + id);
-      const text = id => { const el = $(id); return el ? el.textContent.trim() : ''; };
-      const settle = async () => {
-        for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 50));
-      };
-      const waitUntil = async (fn) => {
-        for (let i = 0; i < 100; i++) {
-          if (fn()) return true;
-          await new Promise(r => setTimeout(r, 100));
-        }
-        return false;
-      };
-      if (!await waitUntil(() => !!$('roamuxProxyDiagRun'))) return 'no-diagnostics';
-      // A run has SETTLED only when the freshness caption is showing; the readout
-      // lines are non-empty while it is still working ("Working...").
-      const settled = () => !$('roamuxProxyDiagFreshness').hidden;
-      %s
-    })();
-)";
-
 std::string DiagScript(const std::string& body) {
-  return base::StringPrintf(kDiagScript, body.c_str());
+  return test::WebUiScript(R"(
+      const findSection = () => deepQuery('#roamuxProxySection');
+      if (!await waitUntil(findSection)) return 'missing-section';
+      const section = findSection();
+      const $ = id => section.shadowRoot.querySelector('#' + id);
+      const text = id => $(id)?.textContent.trim() || '';
+      const runButton = () => $('roamuxProxyDiagRun');
+      if (!await waitUntil(runButton)) return 'no-diagnostics';
+      const startRun = async value => {
+        const input = $('roamuxProxyDiagUrl');
+        input.value = value;
+        input.dispatchEvent(new CustomEvent('input'));
+        if (!await waitUntil(() => !runButton().disabled)) return false;
+        runButton().click();
+        return true;
+      };
+      // The readouts also contain text while a run is still working.
+      const settled = () => !$('roamuxProxyDiagFreshness').hidden;
+  )" + body);
 }
 
 // The manual proxy also carries unrelated browser traffic. Count diagnostics
@@ -982,12 +966,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
   DiagnosticsRequestCounter probes;
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string body = base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      if ($('roamuxProxyDiagRun').disabled) return 'run-still-disabled';
-      $('roamuxProxyDiagRun').click();
+      if (!await startRun('%s')) return 'run-still-disabled';
       if (!await waitUntil(settled)) return 'never-settled';
       if (text('roamuxProxyDiagLookupText').length === 0) return 'lookup-line-empty';
       if (text('roamuxProxyDiagRequestText').length === 0) return 'request-line-empty';
@@ -1009,11 +988,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
   SetManualProxyHostPort(dead);
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string body = base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      $('roamuxProxyDiagRun').click();
+      if (!await startRun('%s')) return 'run-still-disabled';
       if (!await waitUntil(settled)) return 'never-settled';
       return text('roamuxProxyDiagLookupText') + ' || ' +
              text('roamuxProxyDiagRequestText');
@@ -1064,7 +1039,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
                          'http://user:pass@example.com/', '']) {
         url.value = bad;
         url.dispatchEvent(new CustomEvent('input'));
-        await settle();
+        await nextRender();
         if (!run.disabled) return 'run-enabled-for: ' + bad;
         run.click();
         for (const type of ['keydown', 'keyup']) {
@@ -1081,7 +1056,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
                           'https://example.com/%C2%A0']) {
         url.value = good;
         url.dispatchEvent(new CustomEvent('input'));
-        await settle();
+        await nextRender();
         if (run.disabled) return 'run-disabled-for: ' + good;
         if (dispatched) return 'run-dispatched-while-typing';
       }
@@ -1098,11 +1073,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
   SetManualProxy(proxy_);
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string body = base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      $('roamuxProxyDiagRun').click();
+      if (!await startRun('%s')) return 'run-still-disabled';
       if (!await waitUntil(settled)) return 'never-settled';
       if (!$('roamuxProxyDiagStale').hidden) return 'stale-shown-too-early';
       return 'ok';
@@ -1125,13 +1096,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest, StopReportsInterrupted) {
               /*mandatory=*/true);
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string body = base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      $('roamuxProxyDiagRun').click();
-      await settle();
-      if ($('roamuxProxyDiagStop').disabled) return 'stop-disabled-during-run';
+      if (!await startRun('%s')) return 'run-still-disabled';
+      if (!await waitUntil(() => !$('roamuxProxyDiagStop').disabled)) {
+        return 'stop-disabled-during-run';
+      }
       $('roamuxProxyDiagStop').click();
       if (!await waitUntil(settled)) return 'no-result-after-stop';
       return text('roamuxProxyDiagRequestText');
@@ -1152,25 +1120,23 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
               /*mandatory=*/true);
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string start = base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      $('roamuxProxyDiagRun').click();
-      await settle();
-      return $('roamuxProxyDiagStop').disabled ? 'not-running' : 'running';
+      if (!await startRun('%s')) return 'run-still-disabled';
+      const running = await waitUntil(() => !$('roamuxProxyDiagStop').disabled);
+      return running ? 'running' : 'not-running';
   )",
                                                DestinationUrl().spec().c_str());
   ASSERT_EQ("running", RunInSection(web_contents, start));
 
-  // Leave the page and come back: the section is a new element, and the old
-  // run's completion (its deadline fires ~5 s later) must not reach it.
+  // OnJavascriptDisallowed tears down the old document's diagnostics run.
+  const auto old_document =
+      web_contents->GetPrimaryMainFrame()->GetWeakDocumentPtr();
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), GURL("chrome://settings/appearance")));
   content::WebContents* reattached = OpenSystemSettings();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !old_document.AsRenderFrameHostIfValid(); }));
   EXPECT_EQ("clean", RunInSection(reattached, R"(
-      // Wait out the old run's deadline, then assert nothing was painted here.
-      for (let i = 0; i < 70; i++) await new Promise(r => setTimeout(r, 100));
+      await nextRender();
       if (!$('roamuxProxyDiagFreshness').hidden) return 'freshness-shown';
       if (text('roamuxProxyDiagLookupText') !== '') {
         return 'lookup-painted: ' + text('roamuxProxyDiagLookupText');
@@ -1215,11 +1181,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
     content::WebContents* web_contents = OpenSystemSettings();
     const std::string body =
         base::StringPrintf(R"(
-        const url = $('roamuxProxyDiagUrl');
-        url.value = '%s';
-        url.dispatchEvent(new CustomEvent('input'));
-        await settle();
-        $('roamuxProxyDiagRun').click();
+        if (!await startRun('%s')) return 'run-still-disabled';
         if (!await waitUntil(settled)) return 'never-settled';
         return text('roamuxProxyDiagLookupText') + ' || ' +
                text('roamuxProxyDiagRequestText');
@@ -1263,11 +1225,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
       DestinationUrl().GetWithEmptyPath().spec();  // ends with '/'
   const std::string without_slash = typed.substr(0, typed.size() - 1);
   const std::string body = base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      $('roamuxProxyDiagRun').click();
+      if (!await startRun('%s')) return 'run-still-disabled';
       if (!await waitUntil(settled)) return 'never-settled';
       return $('roamuxProxyDiagStale').hidden ? 'fresh' : 'wrongly-obsolete';
   )",
@@ -1301,17 +1259,15 @@ constexpr char kRecordAnswers[] = R"(
 // deterministically delivered AFTER reattachment. It must not paint.
 IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
                        AQueuedAnswerDoesNotPaintTheSameElementAfterReattach) {
+  // Run 2 actually reaches the deadline. Run 1 is cancelled in the same task.
+  auto deadline = RoamuxProxyHandler::SetDiagnosticsDeadlineForTesting(
+      base::Milliseconds(250));
   SetPacProxy(origin_.GetURL("origin.example", "/hang").spec(),
               /*mandatory=*/true);
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string body = std::string(kRecordAnswers) +
                            base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      $('roamuxProxyDiagRun').click();
-      await settle();
+      if (!await startRun('%s')) return 'run-still-disabled';
       if ($('roamuxProxyDiagStop').disabled) return 'not-running';
       // Same task: no yield between removal and re-insertion.
       const parent = section.parentNode;
@@ -1323,7 +1279,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
         return 'old-answer-never-delivered';
       }
       if (!window.__answers[0].afterReattach) return 'delivered-too-early';
-      await settle();
+      await nextRender();
       if (!$('roamuxProxyDiagFreshness').hidden) return 'freshness-shown';
       if (text('roamuxProxyDiagRequestText') !== '') {
         return 'painted: ' + text('roamuxProxyDiagRequestText');
@@ -1342,17 +1298,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
 // 2's own answer is what the section shows.
 IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
                        AnOlderRunsAnswerDoesNotPaintOverItsReplacement) {
+  // Run 2 actually reaches the deadline. Run 1 is cancelled in the same task.
+  auto deadline = RoamuxProxyHandler::SetDiagnosticsDeadlineForTesting(
+      base::Milliseconds(250));
   SetPacProxy(origin_.GetURL("origin.example", "/hang").spec(),
               /*mandatory=*/true);
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string body = std::string(kRecordAnswers) +
                            base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      $('roamuxProxyDiagRun').click();
-      await settle();
+      if (!await startRun('%s')) return 'run-still-disabled';
       $('roamuxProxyDiagStop').click();
       $('roamuxProxyDiagRun').click();
       window.__reattached = true;  // here: "after the replacement started"
@@ -1419,11 +1373,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
   SetManualProxy(auth_proxy);
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string body = base::StringPrintf(R"(
-      const url = $('roamuxProxyDiagUrl');
-      url.value = '%s';
-      url.dispatchEvent(new CustomEvent('input'));
-      await settle();
-      $('roamuxProxyDiagRun').click();
+      if (!await startRun('%s')) return 'run-still-disabled';
       if (!await waitUntil(settled)) return 'never-settled';
       return text('roamuxProxyDiagRequestText');
   )",

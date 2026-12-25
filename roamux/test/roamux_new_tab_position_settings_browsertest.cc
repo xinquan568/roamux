@@ -13,8 +13,8 @@
 #include <string>
 
 #include "base/i18n/base_i18n_switches.h"
-#include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
@@ -32,73 +32,27 @@ namespace {
 
 constexpr char kRowId[] = "roamuxNewTabPosition";
 
-// Recursively searches open shadow roots for an element id, polling until it
-// appears (Polymer stamps dom-if templates asynchronously). Resolves to true
-// iff found within the deadline.
-constexpr char kWaitForIdScript[] = R"(
-    (async () => {
-      const deepQuery = (root, id) => {
-        const direct = root.querySelector('#' + id);
-        if (direct) return direct;
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) {
-            const hit = deepQuery(el.shadowRoot, id);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      for (let i = 0; i < %d; i++) {
-        if (deepQuery(document, '%s')) return true;
-        await new Promise(r => setTimeout(r, 100));
-      }
-      return false;
-    })();
-)";
-
-std::string WaitForIdScript(const std::string& id, int attempts) {
-  return base::StringPrintf(kWaitForIdScript, attempts, id.c_str());
-}
-
 // Runs `body` with `el` bound to the deep-queried #roamuxNewTabPosition
 // element (assumes it exists) and `select` to its <select>.
 std::string WithRowScript(const std::string& body) {
-  return base::StringPrintf(R"(
-      (async () => {
-        const deepQuery = (root, id) => {
-          const direct = root.querySelector('#' + id);
-          if (direct) return direct;
-          for (const el of root.querySelectorAll('*')) {
-            if (el.shadowRoot) {
-              const hit = deepQuery(el.shadowRoot, id);
-              if (hit) return hit;
-            }
-          }
-          return null;
-        };
-        const el = deepQuery(document, '%s');
+  return test::WebUiScript(R"(
+        const el = deepQuery('#roamuxNewTabPosition');
         if (!el) return 'missing';
         const select = el.shadowRoot.querySelector('select');
         if (!select) return 'no-select';
-        %s
-      })();
-  )",
-                            kRowId, body.c_str());
+  )" + body);
 }
 
 // Polls (bounded) until option `value`'s text contains `needle`; resolves to
 // the option's text either way so a failure prints what was rendered.
 std::string WaitForOptionTextScript(int value, const std::string& needle) {
   return WithRowScript(base::StringPrintf(R"(
-        for (let i = 0; i < 100; i++) {
-          const opt = [...select.options].find(o => o.value === '%d');
-          if (opt && opt.textContent.includes('%s')) return opt.textContent;
-          await new Promise(r => setTimeout(r, 100));
-        }
-        const opt = [...select.options].find(o => o.value === '%d');
+        const option = () => [...select.options].find(o => o.value === '%d');
+        await waitUntil(() => option()?.textContent.includes('%s'));
+        const opt = option();
         return opt ? opt.textContent : 'no-option';
   )",
-                                          value, needle.c_str(), value));
+                                          value, needle.c_str()));
 }
 
 class NewTabPositionSettingsTestBase : public test::RoamuxBrowserTest {
@@ -123,13 +77,13 @@ class NewTabPositionSettingsTestBase : public test::RoamuxBrowserTest {
         browser()->tab_strip_model()->GetActiveWebContents();
     // The page is interactive once a stock Appearance anchor is stamped.
     EXPECT_EQ(true,
-              content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
+              content::EvalJs(web_contents, test::WaitForIdScript("themeRow")));
     return web_contents;
   }
 
   void ExpectRowPresent(content::WebContents* web_contents) {
     EXPECT_EQ(true,
-              content::EvalJs(web_contents, WaitForIdScript(kRowId, 100)));
+              content::EvalJs(web_contents, test::WaitForIdScript(kRowId)));
   }
 
   void ExpectOptionText(content::WebContents* web_contents,
@@ -197,20 +151,14 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionSettingsTest,
         select.dispatchEvent(new Event('change'));
         return 'ok';
   )")));
-  // settings_private writes are async over the extension API; poll (bounded).
-  for (int i = 0; i < 1000 && prefs()->GetInteger(prefs::kNewTabPosition) != 2;
-       ++i) {
-    base::RunLoop().RunUntilIdle();
-  }
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return prefs()->GetInteger(prefs::kNewTabPosition) == 2; }));
   EXPECT_EQ(2, prefs()->GetInteger(prefs::kNewTabPosition));
 
   // Pref -> JS: a C++ write must reflect back into the dropdown live.
   prefs()->SetInteger(prefs::kNewTabPosition, 0);
   EXPECT_EQ("0", content::EvalJs(web_contents, WithRowScript(R"(
-        for (let i = 0; i < 100; i++) {
-          if (select.value === '0') return select.value;
-          await new Promise(r => setTimeout(r, 100));
-        }
+        await waitUntil(() => select.value === '0');
         return select.value;
   )")));
 }
@@ -219,7 +167,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxNewTabPositionSettingsFlagOffTest,
                        RowAbsentWhenFlagOff) {
   content::WebContents* web_contents = NavigateToAppearance();
   // The stock anchor is up; the roamux row was never stamped (single settle).
-  EXPECT_EQ(false, content::EvalJs(web_contents, WaitForIdScript(kRowId, 5)));
+  EXPECT_EQ(false, content::EvalJs(web_contents, test::HasIdScript(kRowId)));
 }
 
 // The gate is kNewTabPosition alone: kTabStripPosition OFF must not hide it.

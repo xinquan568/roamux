@@ -13,10 +13,12 @@
 #include <optional>
 #include <string>
 
+#include "base/auto_reset.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/ui/webui/settings/settings_page_ui_handler.h"
 #include "components/policy/core/common/policy_service.h"
@@ -53,6 +55,10 @@ class RoamuxProxyHandler : public settings::SettingsPageUIHandler,
                                 const std::string& url,
                                 base::OnceCallback<void(base::DictValue)> done);
   void CancelDiagnosticsForTesting(int run_id);
+  bool HasResponseHeadersForTesting() const;
+  // Scoped on the UI thread, including handlers created by Settings.
+  static base::AutoReset<base::TimeDelta> SetDiagnosticsDeadlineForTesting(
+      base::TimeDelta deadline);
   int ConfigGenerationForTesting() const;
   // "idle" when no run exists; otherwise the run's current lookup state, so a
   // test can act at a known point in the sequence instead of sleeping.
