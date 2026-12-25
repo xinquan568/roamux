@@ -57,6 +57,8 @@ namespace roamux {
 
 namespace {
 
+base::TimeDelta g_diagnostics_deadline = base::Seconds(5);
+
 // The page's mode tokens; they are the builder's Mode in string form.
 constexpr char kModeSystem[] = "system";
 constexpr char kModeDirect[] = "direct";
@@ -163,7 +165,7 @@ class RoamuxProxyHandler::DiagnosticsRun
     // One deadline covers both readouts: the lookup has no timeout of its own,
     // and a PAC script that never answers must not wedge the section.
     deadline_.Start(
-        FROM_HERE, base::Seconds(5),
+        FROM_HERE, g_diagnostics_deadline,
         base::BindOnce(&DiagnosticsRun::Finalize, weak_factory_.GetWeakPtr(),
                        Cause::kDeadline));
   }
@@ -196,6 +198,8 @@ class RoamuxProxyHandler::DiagnosticsRun
     // `freshness` is stamped by the handler, which owns the current generation.
     std::move(done_).Run(std::move(result));
   }
+
+  bool has_response_headers() const { return status_.has_value(); }
 
   bool settled() const { return !done_; }
 
@@ -328,7 +332,7 @@ class RoamuxProxyHandler::DiagnosticsRun
               "ProxyPacUrl policies already govern the proxy it is sent through, "
               "and disabling RoamuxProxyConfig removes the section."
           })anno"));
-    loader_->SetTimeoutDuration(base::Seconds(5));
+    loader_->SetTimeoutDuration(g_diagnostics_deadline);
     // Non-2xx bodies are results, not errors to swallow.
     loader_->SetAllowHttpErrorResults(true);
     // The status is captured the moment headers arrive, so an observed
@@ -599,6 +603,16 @@ void RoamuxProxyHandler::RunDiagnosticsForTesting(
 
 void RoamuxProxyHandler::CancelDiagnosticsForTesting(int run_id) {
   CancelRun(run_id);
+}
+
+bool RoamuxProxyHandler::HasResponseHeadersForTesting() const {
+  return run_ && run_->has_response_headers();
+}
+
+// static
+base::AutoReset<base::TimeDelta>
+RoamuxProxyHandler::SetDiagnosticsDeadlineForTesting(base::TimeDelta deadline) {
+  return base::AutoReset(&g_diagnostics_deadline, deadline);
 }
 
 int RoamuxProxyHandler::ConfigGenerationForTesting() const {

@@ -2,15 +2,65 @@
 #include "roamux/test/support/roamux_browser_test.h"
 
 #include "base/command_line.h"
+#include "base/strings/strcat.h"
 #include "chrome/browser/feedback/feedback_uploader_factory_chrome.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/keyed_service/content/browser_context_keyed_service_factory.h"
 #include "components/variations/variations_switches.h"
+#include "content/public/test/browser_test_utils.h"
 #include "content/public/test/url_loader_interceptor.h"
 #include "url/gurl.h"
 
 namespace roamux::test {
+
+std::string WebUiScript(std::string_view body) {
+  return base::StrCat({R"(
+    (async () => {
+      function deepQuery(selector, root = document) {
+        const direct = root.querySelector(selector);
+        if (direct) return direct;
+        for (const el of root.querySelectorAll('*')) {
+          if (!el.shadowRoot) continue;
+          const hit = deepQuery(selector, el.shadowRoot);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      // A parallel test window can occlude this page and suspend animation
+      // frames. Keep yielding to renderer tasks while hidden.
+      function nextRender() {
+        if (document.hidden) return scheduler.yield();
+        return new Promise(resolve => {
+          const finish = () => {
+            cancelAnimationFrame(frame);
+            document.removeEventListener('visibilitychange', finish);
+            resolve();
+          };
+          const frame = requestAnimationFrame(finish);
+          document.addEventListener('visibilitychange', finish);
+        });
+      }
+      async function waitUntil(predicate, timeoutMs = 10000) {
+        const deadline = performance.now() + timeoutMs;
+        do {
+          if (predicate()) return true;
+          await nextRender();
+        } while (performance.now() < deadline);
+        return false;
+      }
+  )",
+                       body, "\n})()"});
+}
+
+std::string WaitForIdScript(std::string_view id) {
+  return WebUiScript(
+      content::JsReplace("return waitUntil(() => deepQuery('#' + $1));", id));
+}
+
+std::string HasIdScript(std::string_view id) {
+  return WebUiScript(content::JsReplace("return !!deepQuery('#' + $1);", id));
+}
 
 void SuppressFeedbackUploaderForTesting(content::BrowserContext* context) {
   // A null TestingFactory installs a factory returning a null service

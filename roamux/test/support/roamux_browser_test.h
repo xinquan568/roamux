@@ -25,6 +25,7 @@
 #define ROAMUX_TEST_SUPPORT_ROAMUX_BROWSER_TEST_H_
 
 #include <memory>
+#include <string>
 #include <string_view>
 
 #include "base/test/scoped_feature_list.h"
@@ -38,6 +39,13 @@ class URLLoaderInterceptor;
 }  // namespace content
 
 namespace roamux::test {
+
+// Runs a WebUI test body in an async function with deepQuery(selector) across
+// open shadow roots and waitUntil(predicate) bounded by a render deadline.
+std::string WebUiScript(std::string_view body);
+std::string WaitForIdScript(std::string_view id);
+// Query once after a stock sibling from the same render has appeared.
+std::string HasIdScript(std::string_view id);
 
 // The pin's chrome-side WebUI-toolbar feature set — features::kInitialWebUI,
 // features::kWebUIToolbar, and every sub-feature OR'd inside

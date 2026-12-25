@@ -3,18 +3,9 @@
 // every eligible tab in the window to its initial URL, paced by roam-268's
 // InitialUrlRefreshScheduler (plan §6.3).
 //
-// (TDD: written RED before initial_url_refresh_run.cc and
-// refresh_all_initial_urls_command.cc exist — this suite fails at link until
-// they do. The declaration-only headers are the contract, never stubs.)
-//
-// The cases that carry real weight, and why:
-//   * StartOrderIsActiveFirstThenStripOrder asserts navigation-START order, not
-//     commit order — commits race, starts are the thing the pacer controls.
-//   * AllTabsAlreadyLoadingStaysIntervalPaced is the §2.6 regression: without
-//     the Pending/Started gate a window of mid-load tabs settles instantly and
-//     the run collapses from interval-paced to the min_spacing floor. It
-//     asserts on TIMING, because a version that fails to create the mid-load
-//     state would otherwise degrade silently into a happy-path check.
+//   * Start order is recorded at navigation start because commits race.
+//   * The two pacing tests distinguish the interval from the spacing floor
+//     using the actual navigation timestamps, even on a busy UI thread.
 //   * EligibilityIsReevaluatedAtDequeue mutates a QUEUED tab after the run
 //     starts. A fixed-state matrix passes against enqueue-time filtering; only
 //     a mid-run mutation separates the two.
@@ -23,18 +14,20 @@
 //     the chord permanently inert.
 
 #import <Cocoa/Cocoa.h>
-#include "base/run_loop.h"
-#include "base/task/single_thread_task_runner.h"
+
+#include <algorithm>
+
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -95,12 +88,25 @@ class StartRecorder : public content::WebContentsObserver {
   base::TimeTicks first_start_;
 };
 
+// Count starts before the 1s interval, leaving slack for timer coalescing.
+// Use the recorded times so that a late wakeup cannot change the count.
+auto StartsBeforeInterval(
+    const std::vector<std::unique_ptr<StartRecorder>>& recorders,
+    base::TimeTicks start) {
+  return std::ranges::count_if(recorders, [&](const auto& r) {
+    return r->started() && r->first_start() - start < base::Milliseconds(900);
+  });
+}
+
 class RoamuxRefreshAllInitialUrlsTest : public roamux::test::RoamuxBrowserTest {
  public:
   RoamuxRefreshAllInitialUrlsTest() {
-    features_.InitWithFeatures(
-        /*enabled=*/{features::kInitialUrl, features::kRefreshAllInitialUrls},
-        /*disabled=*/{});
+    // Leave room for fast local loads to settle well before the backstop.
+    features_.InitWithFeaturesAndParameters(
+        {{features::kInitialUrl, {}},
+         {features::kRefreshAllInitialUrls,
+          {{"interval_ms", "1000"}, {"min_spacing_ms", "100"}}}},
+        {});
   }
 
   void SetUpOnMainThread() override {
@@ -140,6 +146,11 @@ class RoamuxRefreshAllInitialUrlsTest : public roamux::test::RoamuxBrowserTest {
   bool Fire() {
     return command_controller()->ExecuteCommand(
         IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS);
+  }
+
+  bool WaitForRetirement() {
+    return base::test::RunUntil(
+        [&] { return !tabs::GetInitialUrlRefreshRunForTesting(browser()); });
   }
 
   test::SsoTestServer sso_;
@@ -227,25 +238,17 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
         std::make_unique<StartRecorder>(model->GetWebContentsAt(i), i));
   }
 
+  const auto start = base::TimeTicks::Now();
   ASSERT_TRUE(Fire());
 
-  // 3s: well past the 750ms floor, comfortably inside one 5s interval. Paced,
-  // at most the first tab has started. Collapsed to the floor, all three have.
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Seconds(3));
-  loop.Run();
-
-  int started = 0;
-  for (const auto& r : recorders) {
-    if (r->started()) {
-      ++started;
-    }
-  }
-  EXPECT_LE(started, 1)
-      << started << " of " << recorders.size()
-      << " eligible tabs started within 3s with nothing able to settle — the "
-         "run collapsed to the min_spacing floor instead of interval pacing";
+  // Wait for positive evidence of progress, then check the original negative
+  // assertion inside the interval. At the floor all three could start by 200ms.
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return std::ranges::count_if(recorders, &StartRecorder::started) >= 2;
+  }));
+  const auto started = StartsBeforeInterval(recorders, start);
+  EXPECT_LE(started, 1) << started
+                        << " eligible tabs started before the interval elapsed";
 }
 
 // The DIRECT assertion that the completion accelerator fires.
@@ -258,8 +261,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
 // test fails on the defect ITSELF, which is a far more legible signal.
 //
 // With fast initial URLs every attempt settles quickly, so the scheduler
-// advances at the 750ms FLOOR. If nothing settles, each gap silently becomes
-// the 5s interval instead. Only the timing distinguishes the two.
+// advances at the 100ms test floor. If nothing settles, each gap becomes
+// the 1s test interval instead. Only the timing distinguishes the two.
 IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
                        FastLoadsSettleAndAdvanceAtTheFloorNotTheInterval) {
   OpenEligibleTabs(2);
@@ -274,25 +277,16 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   }
   ASSERT_GE(recorders.size(), 2u) << "need >=2 eligible tabs to observe pacing";
 
+  const auto start = base::TimeTicks::Now();
   ASSERT_TRUE(Fire());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return std::ranges::count_if(recorders, &StartRecorder::started) >= 2;
+  }));
 
-  // 3s: far beyond the 750ms floor, comfortably inside one 5s interval.
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Seconds(3));
-  loop.Run();
-
-  int started = 0;
-  for (const auto& r : recorders) {
-    if (r->started()) {
-      ++started;
-    }
-  }
-  EXPECT_GE(started, 2)
-      << "only " << started << " of " << recorders.size()
-      << " fast tabs started within 3s — no attempt settled, so the run fell "
-         "back to the 5s interval: the completion accelerator is not firing "
-         "(check that Observe() precedes LoadURLWithParams)";
+  const auto started = StartsBeforeInterval(recorders, start);
+  EXPECT_GE(started, 2) << "only " << started
+                        << " fast tabs started before the interval — "
+                           "check that Observe() precedes LoadURLWithParams";
 }
 
 // --- §3.3: eligibility is a DEQUEUE-time question --------------------------
@@ -342,11 +336,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   ASSERT_FALSE(
       tabs::CanReloadInitialUrlForContents(model->GetWebContentsAt(queued)));
 
-  // Run well past the point at which this tab's turn would have come.
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Seconds(12));
-  loop.Run();
+  ASSERT_TRUE(WaitForRetirement());
 
   EXPECT_FALSE(recorder.started())
       << "the run navigated a tab that became ineligible while queued — "
@@ -392,6 +382,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   TabStripModel* model = browser()->tab_strip_model();
 
   ASSERT_TRUE(Fire());
+  auto run = tabs::GetInitialUrlRefreshRunForTesting(browser());
+  ASSERT_TRUE(run);
   // Second press mid-run cancels the remaining queue.
   ASSERT_TRUE(Fire());
 
@@ -400,18 +392,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
     recorders.push_back(
         std::make_unique<StartRecorder>(model->GetWebContentsAt(i), i));
   }
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Seconds(2));
-  loop.Run();
+  ASSERT_TRUE(base::test::RunUntil([&] { return !run; }));
   for (const auto& r : recorders) {
     EXPECT_FALSE(r->started())
         << "tab " << r->tab_index() << " started after the run was cancelled";
   }
 
-  // A third press starts a fresh run (the successor path: the cancelled run's
-  // posted map erase must not delete this one).
+  // A third press must dispatch a new navigation.
   EXPECT_TRUE(Fire());
+  EXPECT_TRUE(recorders[model->active_index()]->started());
 }
 
 // NOTE: the §2.6 Pending/Started gate is covered by
@@ -462,12 +451,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
 
   ASSERT_TRUE(Fire());
 
-  // Long enough for every eligible tab to have had its turn even at the
-  // interval, so a run that merely stalls fails rather than passes.
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Seconds(20));
-  loop.Run();
+  ASSERT_TRUE(WaitForRetirement());
 
   for (int i : expected) {
     ASSERT_TRUE(recorders[i]->started())
@@ -498,6 +482,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
 
   ASSERT_TRUE(Fire());
 
+  ASSERT_TRUE(tabs::GetInitialUrlRefreshRunForTesting(browser()));
   // Close a tab that is still QUEUED. Its TabHandle goes stale; StartItem must
   // resolve nullptr and skip it (S5) rather than dereference anything.
   // OpenEligibleTabs opens FOREGROUND tabs, so the LAST tab is the active one —
@@ -513,11 +498,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   model->CloseWebContentsAt(victim, TabCloseTypes::CLOSE_NONE);
   EXPECT_EQ(before - 1, model->count());
 
-  // Let the run walk past where that item would have been dequeued.
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Seconds(12));
-  loop.Run();
+  // Wait for the scheduler to walk past the closed handle.
+  ASSERT_TRUE(WaitForRetirement());
   // Surviving without a crash or CHECK is the assertion; the browser is still
   // usable and the command still dispatches.
   EXPECT_TRUE(command_controller()->IsCommandEnabled(
@@ -533,6 +515,10 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(second, sso_.landing_url()));
   ASSERT_TRUE(ui_test_utils::NavigateToURL(second, sso_.idp_page_url()));
 
+  // A single-item run retires synchronously at its first start.
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      second, sso_.landing_url(), WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
   content::WebContents* c = second->tab_strip_model()->GetActiveWebContents();
   ASSERT_TRUE(tabs::CanReloadInitialUrlForContents(c));
   tabs::TabInitialUrlHelper::FromWebContents(c)->SetUserInitialUrl(
@@ -542,12 +528,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
       chrome::BrowserCommandController::From(second)->ExecuteCommand(
           IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS));
 
+  auto run = tabs::GetInitialUrlRefreshRunForTesting(second);
+  ASSERT_TRUE(run);
   CloseBrowserSynchronously(second);
 
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Seconds(8));
-  loop.Run();
+  ASSERT_TRUE(base::test::RunUntil([&] { return !run; }));
   // No use-after-free, and the original window is unaffected.
   EXPECT_TRUE(command_controller()->IsCommandEnabled(
       IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS));
@@ -597,6 +582,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   StartRecorder recorder(moved, victim);
 
   ASSERT_TRUE(Fire());
+  ASSERT_TRUE(tabs::GetInitialUrlRefreshRunForTesting(browser()));
   ASSERT_FALSE(recorder.started()) << "the victim must still be QUEUED";
 
   // Move it out of this run's Browser while it waits its turn.
@@ -604,11 +590,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   EXPECT_EQ(model->GetIndexOfWebContents(moved), TabStripModel::kNoTab)
       << "the tab did not actually leave this window";
 
-  // Run well past the point at which its turn would have come.
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Seconds(14));
-  loop.Run();
+  ASSERT_TRUE(WaitForRetirement());
 
   EXPECT_FALSE(recorder.started())
       << "the run navigated a tab that had moved to another window (S5): "
@@ -676,11 +658,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   ASSERT_TRUE(Fire());
   ASSERT_TRUE(content::WaitForLoadStop(active));
 
-  // Let the finishing run's posted retire task land.
-  base::RunLoop settle;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, settle.QuitClosure(), base::Seconds(2));
-  settle.Run();
+  ASSERT_TRUE(WaitForRetirement());
 
   // Navigate away again so there is real work for the second run.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), sso_.idp_page_url()));

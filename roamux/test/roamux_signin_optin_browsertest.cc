@@ -8,7 +8,8 @@
 
 #include <string>
 
-#include "base/strings/stringprintf.h"
+#include "base/run_loop.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
@@ -37,34 +38,20 @@
 namespace roamux {
 namespace {
 
-// Deep-queries open shadow roots for an element id, polling; optionally
-// clicks it. Returns whether it was found.
-constexpr char kDeepQueryScript[] = R"(
+constexpr char kFlagsEntryListedScript[] = R"(
     (async () => {
-      const deepQuery = (root, id) => {
-        const direct = root.querySelector('#' + id);
-        if (direct) return direct;
+      const app = document.querySelector('flags-app');
+      await app.experimentalFeaturesReadyForTesting();
+      const deepText = root => {
+        let text = root.textContent || '';
         for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) {
-            const hit = deepQuery(el.shadowRoot, id);
-            if (hit) return hit;
-          }
+          if (el.shadowRoot) text += deepText(el.shadowRoot);
         }
-        return null;
+        return text;
       };
-      for (let i = 0; i < %d; i++) {
-        const el = deepQuery(document, '%s');
-        if (el) { if (%s) el.click(); return true; }
-        await new Promise(r => setTimeout(r, 100));
-      }
-      return false;
+      return deepText(document).includes('roamux-signin-opt-in');
     })();
 )";
-
-std::string DeepQueryScript(const std::string& id, int attempts, bool click) {
-  return base::StringPrintf(kDeepQueryScript, attempts, id.c_str(),
-                            click ? "true" : "false");
-}
 
 class RoamuxSigninOptInTest : public roamux::test::RoamuxBrowserTest {
  public:
@@ -133,14 +120,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInSuppressedTest,
   content::WebContents* settings =
       browser()->tab_strip_model()->GetActiveWebContents();
 
-  ASSERT_EQ(true, content::EvalJs(settings, DeepQueryScript("roamuxSigninOptIn",
-                                                            /*attempts=*/50,
-                                                            /*click=*/true)));
-  // The settings-prefs binding commits asynchronously; poll the pref.
-  while (!prefs->GetBoolean(roamux::prefs::kSigninOptionalEntryPoint)) {
-    base::RunLoop().RunUntilIdle();
-  }
-  SUCCEED();
+  ASSERT_EQ(true, content::EvalJs(settings, test::WebUiScript(R"(
+      if (!await waitUntil(() => deepQuery('#roamuxSigninOptIn'))) return false;
+      deepQuery('#roamuxSigninOptIn').click();
+      return true;
+  )")));
+  // The settings-prefs binding commits asynchronously.
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return prefs->GetBoolean(roamux::prefs::kSigninOptionalEntryPoint);
+  }));
 }
 
 // Real Settings People path: the page's start-sign-in message (the exact
@@ -250,26 +238,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInSuppressedTest, FlagsEntryListed) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("chrome://flags")));
   content::WebContents* flags =
       browser()->tab_strip_model()->GetActiveWebContents();
-  // The flags list renders asynchronously inside shadow roots — poll a
-  // shadow-piercing text sweep.
-  EXPECT_EQ(true, content::EvalJs(flags, R"(
-      (async () => {
-        const deepText = (root) => {
-          let text = root.textContent || '';
-          for (const el of root.querySelectorAll('*')) {
-            if (el.shadowRoot) text += deepText(el.shadowRoot);
-          }
-          return text;
-        };
-        for (let i = 0; i < 50; i++) {
-          if (deepText(document).includes('roamux-signin-opt-in')) {
-            return true;
-          }
-          await new Promise(r => setTimeout(r, 100));
-        }
-        return false;
-      })();
-  )"));
+  EXPECT_EQ(true, content::EvalJs(flags, kFlagsEntryListedScript));
 }
 
 // Flag off: no interception, no settings row.
@@ -280,28 +249,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxSigninOptInFlagOffTest, NoRowNoInterception) {
       browser(), GURL("chrome://settings/appearance")));
   content::WebContents* settings =
       browser()->tab_strip_model()->GetActiveWebContents();
+  // The stock row and the opt-in toggle share the same Lit render.
+  ASSERT_EQ(true, content::EvalJs(settings, test::WaitForIdScript("themeRow")));
   EXPECT_EQ(false,
-            content::EvalJs(settings, DeepQueryScript("roamuxSigninOptIn",
-                                                      /*attempts=*/15,
-                                                      /*click=*/false)));
+            content::EvalJs(settings, test::HasIdScript("roamuxSigninOptIn")));
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("chrome://flags")));
   content::WebContents* flags =
       browser()->tab_strip_model()->GetActiveWebContents();
-  EXPECT_EQ(false, content::EvalJs(flags, R"(
-      (async () => {
-        const deepText = (root) => {
-          let text = root.textContent || '';
-          for (const el of root.querySelectorAll('*')) {
-            if (el.shadowRoot) text += deepText(el.shadowRoot);
-          }
-          return text;
-        };
-        // Give the list a moment to render, then assert absence.
-        await new Promise(r => setTimeout(r, 1500));
-        return deepText(document).includes('roamux-signin-opt-in');
-      })();
-  )"));
+  EXPECT_EQ(false, content::EvalJs(flags, kFlagsEntryListedScript));
 }
 
 }  // namespace

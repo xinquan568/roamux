@@ -30,7 +30,6 @@
 #include "base/json/json_reader.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
-#include "base/time/time.h"
 #include "base/test/run_until.h"
 #include "base/values.h"
 #include "chrome/browser/about_flags.h"
@@ -117,38 +116,24 @@ constexpr char kChangeThroughUiJs[] = R"JS(
   })()
 )JS";
 
-// Delays the app's next feature-data refresh (the one the Reset all handler
-// awaits) so a reader that does not wait for the re-render would see stale
-// rows; the barrier must still observe the reset state, ~delay later.
-constexpr char kDelayNextRefreshJs[] = R"JS(
-  (() => {
-    const app = document.querySelector('flags-app');
-    const original = app.requestExperimentalFeaturesData.bind(app);
-    app.requestExperimentalFeaturesData = async (...args) => {
-      await new Promise((r) => setTimeout(r, 1500));
-      app.requestExperimentalFeaturesData = original;
-      return original(...args);
-    };
-    return 'delayed';
-  })()
-)JS";
-
-// Clicks the page's own "Reset all" button; its handler calls the proxy,
-// reloads the feature data and re-renders, so the follow-up read waits on
-// experimentalFeaturesReadyForTesting() again.
+// Hold the Reset all refresh until the reader has observed the stale rows.
+// The app's initial readiness promise stays resolved across resets.
 constexpr char kResetThroughButtonJs[] = R"JS(
   (async () => {
     const app = document.querySelector('flags-app');
     await app.experimentalFeaturesReadyForTesting();
+    const original = app.requestExperimentalFeaturesData.bind(app);
+    app.requestExperimentalFeaturesData = async (...args) => {
+      app.requestExperimentalFeaturesData = original;
+      await new Promise(resolve => { app.releaseRefresh = resolve; });
+      return original(...args);
+    };
     app.shadowRoot.querySelector('#experiment-reset-all').click();
-    return 'clicked';
+    return typeof app.releaseRefresh === 'function' ? 'held' : 'not-held';
   })()
 )JS";
 
-// After the reset click, polls the rendered rows (bounded) until the feature
-// row shows Default again and the switch row shows disabled.
 constexpr char kWaitForResetRenderJs[] = R"JS(
-  (async () => {
     const app = document.querySelector('flags-app');
     const read = () => {
       const rows = [...app.shadowRoot.querySelectorAll(
@@ -157,15 +142,13 @@ constexpr char kWaitForResetRenderJs[] = R"JS(
           (r) => r.shadowRoot.querySelector('.experiment')?.id === id);
       const feature = find('roamux-new-tab-position')?.getSelect();
       const sw = find('roamux-signin-opt-in')?.getSelect();
-      return feature && sw && feature.selectedIndex === 0 &&
-          sw.value === 'disabled';
+      return [feature?.selectedIndex, sw?.value].join(':');
     };
-    for (let i = 0; i < 200; ++i) {  // up to ~10 s
-      if (read()) return 'rendered';
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    return 'timeout';
-  })()
+    if (read() !== '2:enabled') return 'stale-rows-missing';
+    app.releaseRefresh();
+    delete app.releaseRefresh;
+    const rendered = await waitUntil(() => read() === '0:disabled');
+    return rendered ? 'rendered' : 'timeout';
 )JS";
 
 struct ModelRow {
@@ -343,18 +326,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxFlagsEntriesTest, RowsAreUsableAndResetAllRestoresT
     EXPECT_EQ(*FindRow(rows, kSwitchRow)->FindString("value"), "enabled");
   }
 
-  // Delayed-refresh control: the reset handler's data refresh is held for
-  // 1.5 s, so a reader that did not wait for the re-render would observe the
-  // pre-reset rows; the barrier must observe the reset state and take ≥ 1.5 s.
-  ASSERT_EQ(content::EvalJs(contents(), kDelayNextRefreshJs), "delayed");
-  const base::TimeTicks reset_clicked = base::TimeTicks::Now();
-  ASSERT_EQ(content::EvalJs(contents(), kResetThroughButtonJs), "clicked");
-  // The reset handler re-requests the feature data and awaits re-rendering,
-  // but the app's readiness promise resolved once at load and is never
-  // replaced — so wait on the rendered DOM itself (bounded), not on that promise.
-  ASSERT_EQ(content::EvalJs(contents(), kWaitForResetRenderJs), "rendered");
-  EXPECT_GE(base::TimeTicks::Now() - reset_clicked, base::Milliseconds(1500))
-      << "the barrier must have waited for the delayed refresh, not read stale rows";
+  ASSERT_EQ(content::EvalJs(contents(), kResetThroughButtonJs), "held");
+  ASSERT_EQ(content::EvalJs(contents(),
+                            roamux::test::WebUiScript(kWaitForResetRenderJs)),
+            "rendered")
+      << "the barrier must observe stale rows before releasing the refresh "
+         "and reset rows afterwards";
   ASSERT_TRUE(base::test::RunUntil([&] {
     std::map<std::string, ModelRow> rows = RoamuxModelRows();
     return rows[kToggledFeatureRow].is_default && rows[kSwitchRow].is_default &&

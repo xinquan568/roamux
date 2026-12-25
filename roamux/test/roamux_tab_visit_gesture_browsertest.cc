@@ -14,7 +14,6 @@
 #include "base/run_loop.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
-#include "base/time/time.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
@@ -127,11 +126,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest,
   coordinator()->StepBack();  // -> B; arms the ~900ms debounce timer.
   coordinator()->StepBack();  // -> A; resets the timer.
 
-  // Wait past the debounce so the coordinator's own timer settles the gesture.
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Milliseconds(1500));
-  loop.Run();
+  // Exercise the callback armed by StepBack, without waiting for its deadline.
+  ASSERT_TRUE(coordinator()->IsTraversalActive());
+  coordinator()->FireDebounceTimerForTesting();
 
   EXPECT_FALSE(coordinator()->IsTraversalActive());
   const std::vector<std::string> urls = ReadVisitUrls(browser()->GetProfile());
@@ -217,11 +214,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabVisitGestureTest,
 
   CloseBrowserSynchronously(second);  // close a window mid-gesture.
 
-  // The coordinator's own debounce timer settles the gesture regardless.
-  base::RunLoop loop;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, loop.QuitClosure(), base::Milliseconds(1500));
-  loop.Run();
+  // Closing can pump the UI loop. Fire the fallback if it is still pending.
+  coordinator()->FireDebounceTimerForTesting();
   EXPECT_FALSE(coordinator()->IsTraversalActive());
 
   // Suppression is not stuck: a normal activation appends again.

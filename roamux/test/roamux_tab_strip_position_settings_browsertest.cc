@@ -3,8 +3,8 @@
 // position (Roamux)" row is flag-gated and live-bound (both directions) to
 // roamux.tabs.strip_position (TDD/P6: written RED before patch 0006).
 
-#include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
@@ -23,117 +23,28 @@
 namespace roamux {
 namespace {
 
-// Recursively searches open shadow roots for an element id, polling until it
-// appears (Polymer stamps dom-if templates asynchronously). Resolves to true
-// iff found within the deadline.
-constexpr char kWaitForIdScript[] = R"(
-    (async () => {
-      const deepQuery = (root, id) => {
-        const direct = root.querySelector('#' + id);
-        if (direct) return direct;
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) {
-            const hit = deepQuery(el.shadowRoot, id);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      for (let i = 0; i < %d; i++) {
-        if (deepQuery(document, '%s')) return true;
-        await new Promise(r => setTimeout(r, 100));
-      }
-      return false;
-    })();
-)";
-
-// roam-184: like WaitForIdScript but resolves true only when the element is
-// actually VISIBLE (offsetParent != null) — a `hidden` container still leaves
-// its children in the DOM, so existence alone is not visibility. Returns true
-// if visible within the deadline, false if it stays hidden/absent.
-constexpr char kWaitForVisibleIdScript[] = R"(
-    (async () => {
-      const deepQuery = (root, id) => {
-        const direct = root.querySelector('#' + id);
-        if (direct) return direct;
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) {
-            const hit = deepQuery(el.shadowRoot, id);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      for (let i = 0; i < %d; i++) {
-        const el = deepQuery(document, '%s');
-        if (el && el.offsetParent !== null) return true;
-        await new Promise(r => setTimeout(r, 100));
-      }
-      return false;
-    })();
-)";
-
-std::string WaitForVisibleIdScript(const std::string& id, int attempts) {
-  return base::StringPrintf(kWaitForVisibleIdScript, attempts, id.c_str());
+// Hidden containers leave their children in the DOM.
+std::string WaitForVisibleIdScript(std::string_view id) {
+  return test::WebUiScript(content::JsReplace(R"(
+      return waitUntil(() => !!deepQuery('#' + $1)?.offsetParent);
+  )",
+                                              id));
 }
 
-// roam-184: polls until the element is NOT visible (absent or offsetParent
-// null), returning true once hidden. Needed for "becomes hidden" assertions on
-// a LIVE placement change — the pref -> settings-private -> Polymer update is
-// async, so an immediate visibility check can still see the old (visible)
-// state. Returns false if it stays visible past the deadline.
-constexpr char kWaitUntilHiddenIdScript[] = R"(
-    (async () => {
-      const deepQuery = (root, id) => {
-        const direct = root.querySelector('#' + id);
-        if (direct) return direct;
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) {
-            const hit = deepQuery(el.shadowRoot, id);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      for (let i = 0; i < %d; i++) {
-        const el = deepQuery(document, '%s');
-        if (!el || el.offsetParent === null) return true;
-        await new Promise(r => setTimeout(r, 100));
-      }
-      return false;
-    })();
-)";
-
-std::string WaitUntilHiddenIdScript(const std::string& id, int attempts) {
-  return base::StringPrintf(kWaitUntilHiddenIdScript, attempts, id.c_str());
-}
-
-std::string WaitForIdScript(const std::string& id, int attempts) {
-  return base::StringPrintf(kWaitForIdScript, attempts, id.c_str());
+std::string WaitUntilHiddenIdScript(std::string_view id) {
+  return test::WebUiScript(content::JsReplace(R"(
+      return waitUntil(() => !deepQuery('#' + $1)?.offsetParent);
+  )",
+                                              id));
 }
 
 // Runs `body` with `el` bound to the deep-queried #roamuxTabStripPosition
 // element (assumes it exists).
 std::string WithRowScript(const std::string& body) {
-  return base::StringPrintf(R"(
-      (async () => {
-        const deepQuery = (root, id) => {
-          const direct = root.querySelector('#' + id);
-          if (direct) return direct;
-          for (const el of root.querySelectorAll('*')) {
-            if (el.shadowRoot) {
-              const hit = deepQuery(el.shadowRoot, id);
-              if (hit) return hit;
-            }
-          }
-          return null;
-        };
-        const el = deepQuery(document, 'roamuxTabStripPosition');
+  return test::WebUiScript(R"(
+        const el = deepQuery('#roamuxTabStripPosition');
         if (!el) return 'missing';
-        %s
-      })();
-  )",
-                            body.c_str());
+  )" + body);
 }
 
 class RoamuxTabStripPositionSettingsTest
@@ -151,7 +62,7 @@ class RoamuxTabStripPositionSettingsTest
         browser()->tab_strip_model()->GetActiveWebContents();
     // The page is interactive once a stock Appearance anchor is stamped.
     EXPECT_EQ(true,
-              content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
+              content::EvalJs(web_contents, test::WaitForIdScript("themeRow")));
     return web_contents;
   }
 
@@ -163,9 +74,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsTest,
   content::WebContents* web_contents = NavigateToAppearance();
 
   // The roamux row is stamped.
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents,
-                            WaitForIdScript("roamuxTabStripPosition", 100)));
+  EXPECT_EQ(true, content::EvalJs(web_contents, test::WaitForIdScript(
+                                                    "roamuxTabStripPosition")));
 
   // JS -> pref: pick "Bottom" (value 1) in the dropdown.
   EXPECT_EQ("ok", content::EvalJs(web_contents, WithRowScript(R"(
@@ -176,11 +86,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsTest,
         return 'ok';
   )")));
   PrefService* prefs = browser()->GetProfile()->GetPrefs();
-  // settings_private writes are async over the extension API; poll (bounded).
-  for (int i = 0; i < 1000 && prefs->GetInteger(prefs::kTabStripPosition) != 1;
-       ++i) {
-    base::RunLoop().RunUntilIdle();
-  }
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return prefs->GetInteger(prefs::kTabStripPosition) == 1; }));
   EXPECT_EQ(1, prefs->GetInteger(prefs::kTabStripPosition));
 
   // Pref -> JS: a C++ pref write must reflect back into the dropdown live.
@@ -188,10 +95,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsTest,
   EXPECT_EQ("3", content::EvalJs(web_contents, WithRowScript(R"(
         const select = el.shadowRoot.querySelector('select');
         if (!select) return 'no-select';
-        for (let i = 0; i < 100; i++) {
-          if (select.value === '3') return select.value;
-          await new Promise(r => setTimeout(r, 100));
-        }
+        await waitUntil(() => select.value === '3');
         return select.value;
   )")));
 }
@@ -215,11 +119,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsFlagOffTest,
       browser()->tab_strip_model()->GetActiveWebContents();
   // Wait for the page to be interactive via a stock anchor…
   EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
+            content::EvalJs(web_contents, test::WaitForIdScript("themeRow")));
   // …then assert the roamux row was never stamped (single settle pass).
   EXPECT_EQ(false,
             content::EvalJs(web_contents,
-                            WaitForIdScript("roamuxTabStripPosition", 5)));
+                            test::HasIdScript("roamuxTabStripPosition")));
 }
 
 // roam-183: the upstream #tabStripPosition row is gated on
@@ -246,14 +150,13 @@ IN_PROC_BROWSER_TEST_F(RoamuxHideUpstreamRowTest,
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
   EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
+            content::EvalJs(web_contents, test::WaitForIdScript("themeRow")));
   // The roamux row is present…
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents,
-                            WaitForIdScript("roamuxTabStripPosition", 100)));
+  EXPECT_EQ(true, content::EvalJs(web_contents, test::WaitForIdScript(
+                                                    "roamuxTabStripPosition")));
   // …and the upstream Vertical/Horizontal row is suppressed.
   EXPECT_EQ(false, content::EvalJs(web_contents,
-                                   WaitForIdScript("tabStripPosition", 5)));
+                                   test::HasIdScript("tabStripPosition")));
 }
 
 // Flag OFF + upstream vertical-tabs feature ON: stock — the upstream row is
@@ -262,9 +165,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxHideUpstreamRowTest,
 IN_PROC_BROWSER_TEST_F(RoamuxTabStripPositionSettingsTest,
                        RowLabelIsEndUserCopy) {
   content::WebContents* web_contents = NavigateToAppearance();
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents,
-                            WaitForIdScript("roamuxTabStripPosition", 100)));
+  EXPECT_EQ(true, content::EvalJs(web_contents, test::WaitForIdScript(
+                                                    "roamuxTabStripPosition")));
   // The visible row label reads "Tab strip position" with no "(Roamux)".
   EXPECT_EQ("Tab strip position",
             content::EvalJs(web_contents, WithRowScript(R"(
@@ -291,7 +193,7 @@ class RoamuxSubTogglesTest : public roamux::test::RoamuxBrowserTest {
     content::WebContents* web_contents =
         browser()->tab_strip_model()->GetActiveWebContents();
     EXPECT_EQ(true,
-              content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
+              content::EvalJs(web_contents, test::WaitForIdScript("themeRow")));
     return web_contents;
   }
 
@@ -305,33 +207,28 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest,
 
   // Top: sub-toggles hidden (present in DOM but not visible).
   prefs->SetInteger(prefs::kTabStripPosition, 0);
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitUntilHiddenIdScript(
-                                              "roamuxExpandOnHover", 50)));
+  EXPECT_EQ(true, content::EvalJs(web_contents, WaitUntilHiddenIdScript(
+                                                    "roamuxExpandOnHover")));
 
   // Left: sub-toggles shown (live, no reload).
   prefs->SetInteger(prefs::kTabStripPosition, 2);
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitForVisibleIdScript(
-                                              "roamuxExpandOnHover", 100)));
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitForVisibleIdScript(
-                                              "roamuxShowOrganizer", 100)));
+  EXPECT_EQ(true, content::EvalJs(web_contents, WaitForVisibleIdScript(
+                                                    "roamuxExpandOnHover")));
+  EXPECT_EQ(true, content::EvalJs(web_contents, WaitForVisibleIdScript(
+                                                    "roamuxShowOrganizer")));
 
   // Bottom: hidden again (live) — wait for the async pref/Polymer update.
   prefs->SetInteger(prefs::kTabStripPosition, 1);
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitUntilHiddenIdScript(
-                                              "roamuxExpandOnHover", 50)));
+  EXPECT_EQ(true, content::EvalJs(web_contents, WaitUntilHiddenIdScript(
+                                                    "roamuxExpandOnHover")));
 }
 
 IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest, TogglesRoundTripUpstreamPrefs) {
   content::WebContents* web_contents = NavigateToAppearance();
   PrefService* prefs = browser()->GetProfile()->GetPrefs();
   prefs->SetInteger(prefs::kTabStripPosition, 2);  // Left.
-  ASSERT_EQ(true,
-            content::EvalJs(web_contents, WaitForVisibleIdScript(
-                                              "roamuxExpandOnHover", 100)));
+  ASSERT_EQ(true, content::EvalJs(web_contents, WaitForVisibleIdScript(
+                                                    "roamuxExpandOnHover")));
 
   auto click = [&](const std::string& id) {
     return content::EvalJs(web_contents, base::StringPrintf(R"(
@@ -357,22 +254,17 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesTest, TogglesRoundTripUpstreamPrefs) {
   const bool hover_before =
       prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled);
   EXPECT_EQ("ok", click("roamuxExpandOnHover"));
-  for (int i = 0;
-       i < 1000 &&
-       prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled) ==
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled) !=
            hover_before;
-       ++i) {
-    base::RunLoop().RunUntilIdle();
-  }
+  }));
   EXPECT_EQ(!hover_before,
             prefs->GetBoolean(::prefs::kVerticalTabsExpandOnHoverEnabled));
 
   EXPECT_EQ("ok", click("roamuxShowOrganizer"));
-  for (int i = 0;
-       i < 1000 && prefs->GetBoolean(::prefs::kEverythingMenuPinnedToTabstrip);
-       ++i) {
-    base::RunLoop().RunUntilIdle();
-  }
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !prefs->GetBoolean(::prefs::kEverythingMenuPinnedToTabstrip);
+  }));
   EXPECT_FALSE(prefs->GetBoolean(::prefs::kEverythingMenuPinnedToTabstrip));
 }
 
@@ -397,12 +289,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxSubTogglesGuardOffTest,
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
   EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
+            content::EvalJs(web_contents, test::WaitForIdScript("themeRow")));
   browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kTabStripPosition, 2);
   // Proves the upstream showEverythingMenuToggle_() guard is preserved.
-  EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitUntilHiddenIdScript(
-                                              "roamuxShowOrganizer", 20)));
+  EXPECT_EQ(true, content::EvalJs(web_contents, WaitUntilHiddenIdScript(
+                                                    "roamuxShowOrganizer")));
 }
 
 class RoamuxUpstreamRowStockTest : public roamux::test::RoamuxBrowserTest {
@@ -421,12 +312,12 @@ IN_PROC_BROWSER_TEST_F(RoamuxUpstreamRowStockTest, UpstreamRowPresentStock) {
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
   EXPECT_EQ(true,
-            content::EvalJs(web_contents, WaitForIdScript("themeRow", 100)));
+            content::EvalJs(web_contents, test::WaitForIdScript("themeRow")));
   EXPECT_EQ(true, content::EvalJs(web_contents,
-                                  WaitForIdScript("tabStripPosition", 100)));
+                                  test::WaitForIdScript("tabStripPosition")));
   EXPECT_EQ(false,
             content::EvalJs(web_contents,
-                            WaitForIdScript("roamuxTabStripPosition", 5)));
+                            test::HasIdScript("roamuxTabStripPosition")));
 }
 
 }  // namespace
