@@ -55,7 +55,7 @@ class NavigationSettleGate {
 
   // The tab stopped loading. Returns true iff this settles our attempt; the
   // caller notifies the scheduler only then.
-  bool OnStopLoading();
+  [[nodiscard]] bool OnStopLoading();
 
   // Our navigation handle went null before the attempt started — it was
   // discarded or replaced. The attempt stops being Pending; only the interval

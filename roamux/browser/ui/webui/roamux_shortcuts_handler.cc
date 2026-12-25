@@ -4,6 +4,7 @@
 #include <string>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/web_ui.h"
 #include "roamux/browser/tabs/shortcut_registry.h"
@@ -103,6 +104,7 @@ std::string RoamuxShortcutsHandler::Rebind(const std::string& pref_key,
   std::optional<bool> ctrl = chord_dict.FindBool("ctrl");
   std::optional<bool> opt = chord_dict.FindBool("opt");
   if (!code || !cmd || !shift || !ctrl || !opt) {
+    DVLOG(1) << "Roamux incomplete shortcut binding";
     return "invalid";
   }
   tabs::Chord chord_value;
@@ -112,6 +114,7 @@ std::string RoamuxShortcutsHandler::Rebind(const std::string& pref_key,
   chord_value.opt = *opt;
   chord_value.keycode = tabs::CarbonKeycodeFromDomCodeString(*code);
   if (chord_value.keycode < 0) {
+    DVLOG(1) << "Roamux unrecognized shortcut key code";
     return "invalid";
   }
   std::optional<tabs::Chord> chord = chord_value;
@@ -135,6 +138,7 @@ std::string RoamuxShortcutsHandler::Rebind(const std::string& pref_key,
         return "roamux";
     }
   }
+  DVLOG(1) << "Roamux shortcut command unavailable";
   return "invalid";
 }
 

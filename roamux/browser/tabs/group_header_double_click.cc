@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "base/auto_reset.h"
+#include "base/logging.h"
 
 namespace roamux::group_header_double_click {
 
@@ -94,12 +95,14 @@ PassResult RunDoubleClickAll(
 
   std::optional<Snapshot> groups = snapshot();
   if (!groups) {
+    DVLOG(1) << "Roamux tab group snapshot unavailable";
     return PassResult::kStopped;
   }
   const Plan plan = PlanDoubleClickAll(*groups, clicked, clicked_pre_collapsed);
   for (const tab_groups::TabGroupId& id : plan.to_toggle) {
     std::optional<Snapshot> now = snapshot();
     if (!now) {
+      DVLOG(1) << "Roamux tab group snapshot lost during toggle";
       return PassResult::kStopped;
     }
     const GroupState* g = FindGroup(*now, id);
@@ -107,6 +110,7 @@ PassResult RunDoubleClickAll(
       continue;  // vanished, or already where the pass wants it
     }
     if (!toggle(id)) {
+      DVLOG(1) << "Roamux tab group toggle failed";
       return PassResult::kStopped;
     }
   }

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "base/feature_list.h"
+#include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_service.h"
@@ -154,6 +155,7 @@ void TabUidTabHelper::Stamp() {
   SessionService* session_service =
       SessionServiceFactory::GetForProfile(profile_);
   if (!session_service) {
+    DVLOG(1) << "Roamux cannot save tab UID without session service";
     return;
   }
   content::WebContents* web_contents = &GetWebContents();

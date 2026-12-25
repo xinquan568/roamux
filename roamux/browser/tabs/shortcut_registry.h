@@ -25,7 +25,8 @@ struct Chord {
 
   bool operator==(const Chord&) const = default;
   base::DictValue ToDict() const;
-  static std::optional<Chord> FromDict(const base::DictValue& dict);
+  [[nodiscard]] static std::optional<Chord> FromDict(
+      const base::DictValue& dict);
 };
 
 // One Roamux-owned rebindable command (§4.3). Each entry gates on its OWN
@@ -61,11 +62,12 @@ Chord GetCurrentChord(const PrefService* prefs, const RoamuxShortcut& entry);
 // §4.3 conflict rule. `reserved` is the runtime-enumerable reserved set
 // (accelerator table + non-menu shortcuts + app-menu key equivalents),
 // supplied by the caller (mac-side enumeration lives in the handler/.mm).
-RebindResult ValidateRebind(const PrefService* prefs,
-                            base::span<const RoamuxShortcut> table,
-                            const RoamuxShortcut& entry,
-                            const Chord& chord,
-                            base::span<const Chord> reserved);
+[[nodiscard]] RebindResult ValidateRebind(
+    const PrefService* prefs,
+    base::span<const RoamuxShortcut> table,
+    const RoamuxShortcut& entry,
+    const Chord& chord,
+    base::span<const Chord> reserved);
 
 // Persists an override (call after ValidateRebind returns kOk).
 void StoreRebind(PrefService* prefs,

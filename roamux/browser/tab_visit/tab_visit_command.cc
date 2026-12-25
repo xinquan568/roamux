@@ -7,6 +7,7 @@
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/ui/browser.h"
@@ -71,6 +72,7 @@ bool ReopenClosedTabByUid(BrowserWindowInterface* target,
                           const std::string& uid,
                           const std::string& last_known_url) {
   if (!target || uid.empty()) {
+    DVLOG(1) << "Roamux tab reopen requires a target and UID";
     return false;
   }
   Profile* profile = target->GetProfile();
@@ -78,6 +80,7 @@ bool ReopenClosedTabByUid(BrowserWindowInterface* target,
   // shim lives in //chrome/browser/ui).
   sessions::LiveTabContext* context = BrowserLiveTabContext::From(target);
   if (!context) {
+    DVLOG(1) << "Roamux tab reopen has no live context";
     return false;
   }
 
@@ -120,6 +123,7 @@ bool ReopenClosedTabByUid(BrowserWindowInterface* target,
   //    + not live ⇒ adopt) and rebinds to its journal entry (§6.6).
   GURL url(last_known_url);
   if (!url.is_valid()) {
+    DVLOG(1) << "Roamux tab reopen fallback URL is invalid";
     return false;
   }
   std::unique_ptr<content::WebContents> contents =

@@ -21,7 +21,7 @@ namespace roamux {
 // `profile_exists` abstracts ProfileAttributesStorage so this core never
 // links //chrome/browser; the glue that supplies the real globals lives in
 // the patched app_controller_mac.mm seam (patch 0050).
-std::optional<base::FilePath> ResolveExternalOpenProfile(
+[[nodiscard]] std::optional<base::FilePath> ResolveExternalOpenProfile(
     const base::CommandLine& command_line,
     const PrefService* local_state,
     const base::FilePath& user_data_dir,

@@ -9,6 +9,7 @@
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/timer/timer.h"
@@ -96,7 +97,8 @@ std::string StringField(const base::DictValue& fields, std::string_view key) {
 // A mode we do not recognise is a malformed message, not a request for the
 // system configuration: defaulting it to kSystem would let a misspelling (or a
 // fields dictionary with no mode at all) silently clear a saved proxy.
-std::optional<proxy::Input> ToInput(const base::DictValue& fields) {
+[[nodiscard]] std::optional<proxy::Input> ToInput(
+    const base::DictValue& fields) {
   proxy::Input input;
   const std::string mode = StringField(fields, "mode");
   if (mode == kModeSystem) {
@@ -108,6 +110,7 @@ std::optional<proxy::Input> ToInput(const base::DictValue& fields) {
   } else if (mode == kModePac) {
     input.mode = proxy::Mode::kPac;
   } else {
+    DVLOG(1) << "Roamux unknown proxy configuration mode";
     return std::nullopt;
   }
   input.scheme = StringField(fields, "scheme");
@@ -366,6 +369,7 @@ class RoamuxProxyHandler::DiagnosticsRun
   void OnResponseStarted(const GURL& final_url,
                          const network::mojom::URLResponseHead& head) {
     if (!head.headers) {
+      DVLOG(1) << "Roamux proxy test response missing headers";
       return;
     }
     status_ = head.headers->response_code();
@@ -614,6 +618,7 @@ void RoamuxProxyHandler::HandleRunDiagnostics(const base::ListValue& args) {
   AllowJavascript();
   if (args.size() < 3u || !args[0].is_string() || !args[1].is_int() ||
       !args[2].is_string()) {
+    DVLOG(1) << "Roamux invalid proxy diagnostics arguments";
     return;
   }
   base::Value callback_id = args[0].Clone();
@@ -632,6 +637,7 @@ void RoamuxProxyHandler::HandleRunDiagnostics(const base::ListValue& args) {
 void RoamuxProxyHandler::HandleCancelDiagnostics(const base::ListValue& args) {
   AllowJavascript();
   if (args.empty() || !args[0].is_int()) {
+    DVLOG(1) << "Roamux invalid proxy diagnostics cancellation arguments";
     return;
   }
   CancelRun(args[0].GetInt());
@@ -640,6 +646,7 @@ void RoamuxProxyHandler::HandleCancelDiagnostics(const base::ListValue& args) {
 void RoamuxProxyHandler::HandleGetState(const base::ListValue& args) {
   AllowJavascript();
   if (args.empty() || !args[0].is_string()) {
+    DVLOG(1) << "Roamux invalid proxy state request";
     return;
   }
   ResolveJavascriptCallback(args[0], BuildState());
@@ -648,12 +655,14 @@ void RoamuxProxyHandler::HandleGetState(const base::ListValue& args) {
 void RoamuxProxyHandler::HandleSet(const base::ListValue& args) {
   AllowJavascript();
   if (args.empty() || !args[0].is_string()) {
+    DVLOG(1) << "Roamux invalid proxy settings callback";
     return;
   }
   // A malformed payload still gets an answer: leaving the page's promise
   // pending would strand the section with no error and no state.
   if (args.size() < 2u || !args[1].is_dict()) {
     ResolveJavascriptCallback(args[0], Error("mode", "mode"));
+    DVLOG(1) << "Roamux invalid proxy settings payload";
     return;
   }
   ResolveJavascriptCallback(args[0], Commit(args[1].GetDict()));
@@ -662,6 +671,7 @@ void RoamuxProxyHandler::HandleSet(const base::ListValue& args) {
 void RoamuxProxyHandler::HandleReset(const base::ListValue& args) {
   AllowJavascript();
   if (args.empty() || !args[0].is_string()) {
+    DVLOG(1) << "Roamux invalid proxy reset request";
     return;
   }
   ResolveJavascriptCallback(args[0], ResetToSystem());
@@ -670,6 +680,7 @@ void RoamuxProxyHandler::HandleReset(const base::ListValue& args) {
 void RoamuxProxyHandler::HandleSetWebRtc(const base::ListValue& args) {
   AllowJavascript();
   if (args.empty() || !args[0].is_string()) {
+    DVLOG(1) << "Roamux invalid WebRTC settings request";
     return;
   }
   if (args.size() == 2u && args[1].is_bool() && !profile_->IsOffTheRecord()) {
@@ -836,12 +847,14 @@ base::DictValue RoamuxProxyHandler::Commit(const base::DictValue& fields) {
   // Guards live here, not in the page: the testing seams and the message paths
   // share this implementation, so neither can skip them.
   if (profile_->IsOffTheRecord()) {
+    DVLOG(1) << "Roamux proxy settings unavailable for this profile";
     return Error("mode", "incognito");
   }
   PrefService* prefs = profile_->GetPrefs();
   const PrefService::Preference* pref =
       prefs->FindPreference(proxy_config::prefs::kProxy);
   if (!pref->IsUserModifiable()) {
+    DVLOG(1) << "Roamux proxy preference is externally controlled";
     return Error("mode", pref->IsManaged() ? "policy"
                                            : (pref->IsExtensionControlled()
                                                   ? "extension"
@@ -854,6 +867,7 @@ base::DictValue RoamuxProxyHandler::Commit(const base::DictValue& fields) {
   }
   proxy::Outcome outcome = proxy::Build(*input);
   if (!outcome.ok) {
+    DVLOG(1) << "Roamux proxy configuration failed validation";
     return Error(outcome.field, outcome.reason);
   }
   if (outcome.clear_pref) {
@@ -866,6 +880,7 @@ base::DictValue RoamuxProxyHandler::Commit(const base::DictValue& fields) {
 
 base::DictValue RoamuxProxyHandler::ResetToSystem() {
   if (profile_->IsOffTheRecord()) {
+    DVLOG(1) << "Roamux proxy reset unavailable for this profile";
     return Error("mode", "incognito");
   }
   // Reset stays available even when a layer above us controls routing: it

@@ -65,12 +65,12 @@ class TabTraversalController {
   // Step to the next/previous landable index (Back = toward older, Forward =
   // toward newer); returns the identity landed on, or nullopt when disabled (a
   // no-op at the landable ends).
-  std::optional<TabIdentity> Back();
-  std::optional<TabIdentity> Forward();
+  [[nodiscard]] std::optional<TabIdentity> Back();
+  [[nodiscard]] std::optional<TabIdentity> Forward();
 
   // The identity the cursor currently rests on, or nullopt if the cursor is on
   // the non-landable anchor origin.
-  std::optional<TabIdentity> Current() const;
+  [[nodiscard]] std::optional<TabIdentity> Current() const;
 
   // End the gesture; returns the settled landable identity to commit (== the
   // current landing) or nullopt if none (cursor still on a non-landable

@@ -23,8 +23,8 @@ namespace roamux {
 // cookies.
 // The returned source_path is the SINGLE point of profile selection
 // (roam-202): downstream consumers must propagate it, never re-derive it.
-std::optional<user_data_importer::SourceProfile> DetectEdgeSourceProfile(
-    const base::FilePath& app_data_root);
+[[nodiscard]] std::optional<user_data_importer::SourceProfile>
+DetectEdgeSourceProfile(const base::FilePath& app_data_root);
 
 // roam-202: resolves which profile directory under `<user_data_dir>` an
 // import should read, the way Edge itself picks its startup profile:
@@ -32,7 +32,8 @@ std::optional<user_data_importer::SourceProfile> DetectEdgeSourceProfile(
 // Default, else the lowest-numbered "Profile N" — accepting only candidates
 // that contain recognizable profile artifacts. Returns an empty path when
 // nothing qualifies. Exposed for tests.
-base::FilePath ResolveEdgeProfileDir(const base::FilePath& user_data_dir);
+[[nodiscard]] base::FilePath ResolveEdgeProfileDir(
+    const base::FilePath& user_data_dir);
 
 // Pure, side-effect-free reader for a macOS Chromium-Edge (150.x) profile
 // directory. Converts the four supported data types into Chromium importer

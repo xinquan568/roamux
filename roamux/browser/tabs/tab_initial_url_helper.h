@@ -46,9 +46,9 @@ class TabInitialUrlHelper
   static constexpr char kExtraDataKey[] = "roamux.initial_url";
   static std::string EncodeExtraData(const GURL& url, bool locked);
   // Returns false (and leaves outputs untouched) on malformed/invalid input.
-  static bool DecodeExtraData(const std::string& value,
-                              GURL* url,
-                              bool* locked);
+  [[nodiscard]] static bool DecodeExtraData(const std::string& value,
+                                            GURL* url,
+                                            bool* locked);
   // Patch-0009 sibling (close-time; TabRestoreService channel).
   static void PopulateExtraData(::tabs::TabInterface* tab,
                                 std::map<std::string, std::string>* extra_data);
@@ -80,7 +80,7 @@ class TabInitialUrlHelper
   // Automatic capture and the discard/duplicate transfer paths are outside the
   // invariant by decision (capture cannot capture javascript:; a captured
   // file:/data: page is the tab's own page and is dropped on the next restore).
-  static bool IsAllowedInitialUrl(const GURL& url);
+  [[nodiscard]] static bool IsAllowedInitialUrl(const GURL& url);
 
   // User write. Returns false — and writes NOTHING (no value, no lock, no
   // persist) — when `url` is not allowed (roam-289); true after a write.

@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "base/feature_list.h"
+#include "base/logging.h"
 #include "components/prefs/pref_service.h"
 #include "roamux/common/roamux_features.h"
 #include "roamux/common/roamux_prefs.h"
@@ -30,6 +31,7 @@ TabStripPlacement GetTabStripPlacement(const PrefService* pref_service) {
   const int stored = pref_service->GetInteger(prefs::kTabStripPosition);
   if (stored < static_cast<int>(TabStripPlacement::kTop) ||
       stored > static_cast<int>(TabStripPlacement::kRight)) {
+    DVLOG(1) << "Roamux invalid tab strip placement preference";
     return TabStripPlacement::kTop;
   }
   return static_cast<TabStripPlacement>(stored);
@@ -42,6 +44,7 @@ void SetTabStripPlacement(PrefService* pref_service,
   // so on such a registry the placement is simply unwritable and the store is
   // skipped rather than crashing the caller.
   if (!pref_service || !pref_service->FindPreference(prefs::kTabStripPosition)) {
+    DVLOG(1) << "Roamux tab strip placement preference unavailable for write";
     return;
   }
   pref_service->SetInteger(prefs::kTabStripPosition,

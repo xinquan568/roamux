@@ -2,6 +2,7 @@
 #include "roamux/browser/tabs/tab_initial_url_helper.h"
 
 #include "base/feature_list.h"
+#include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_service.h"
@@ -78,15 +79,18 @@ bool TabInitialUrlHelper::DecodeExtraData(const std::string& value,
                                           GURL* url,
                                           bool* locked) {
   if (value.size() < 2 || (value[0] != '0' && value[0] != '1')) {
+    DVLOG(1) << "Roamux invalid initial URL session record";
     return false;
   }
   GURL parsed(value.substr(1));
   if (!parsed.is_valid()) {
+    DVLOG(1) << "Roamux malformed saved initial URL";
     return false;
   }
   // roam-289: persisted data is DATA (a hand-edited session file can carry
   // anything); a disallowed scheme restores as "uncaptured", never re-armed.
   if (!IsAllowedInitialUrl(parsed)) {
+    DVLOG(1) << "Roamux saved initial URL disallowed";
     return false;
   }
   *url = std::move(parsed);
@@ -168,6 +172,7 @@ bool TabInitialUrlHelper::IsAllowedInitialUrl(const GURL& url) {
 
 bool TabInitialUrlHelper::SetUserInitialUrl(const GURL& url) {
   if (!IsAllowedInitialUrl(url)) {
+    DVLOG(1) << "Roamux initial URL write rejected by allowlist";
     return false;  // roam-289: refused writes leave no value and no lock.
   }
   initial_url_ = url;
@@ -200,6 +205,7 @@ void TabInitialUrlHelper::PersistToSession() {
   SessionService* session_service =
       SessionServiceFactory::GetForProfile(profile);
   if (!session_service) {
+    DVLOG(1) << "Roamux cannot save initial URL without session service";
     return;
   }
   session_service->AddTabExtraData(

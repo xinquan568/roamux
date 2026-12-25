@@ -5,6 +5,7 @@
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -389,6 +390,7 @@ bool TabVisitTraversalCoordinator::TryReopenClosedUid(const std::string& uid) {
   const TabStateRow row = it->second;  // Copy before the map is mutated.
   BrowserWindowInterface* target = ReopenTargetWindow(row);
   if (!target || !reopen_fn_.Run(target, uid, row.last_known_url)) {
+    DVLOG(1) << "Roamux could not reopen closed tab";
     return false;  // Reopen failed — leave the sidecar closed.
   }
   // Remember the intended URL so Settle can persist the visit even when a

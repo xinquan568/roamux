@@ -52,7 +52,7 @@ struct Outcome {
   bool clear_pref = false;
 };
 
-Outcome Build(const Input& input);
+[[nodiscard]] Outcome Build(const Input& input);
 
 }  // namespace roamux::proxy
 

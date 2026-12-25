@@ -77,7 +77,8 @@ PassResult RunDoubleClickAll(
 // instantiate it with TabStripModel, the unit test with a fake). nullopt when
 // there is no model, no group model, or the window is closing.
 template <typename TabStripModelT>
-std::optional<Snapshot> SnapshotFromModel(const TabStripModelT* model) {
+[[nodiscard]] std::optional<Snapshot> SnapshotFromModel(
+    const TabStripModelT* model) {
   if (!model || model->closing_all() || !model->group_model()) {
     return std::nullopt;
   }
@@ -126,7 +127,7 @@ class GestureState {
   // Returns the clicked group's pre-gesture collapsed state when the bulk pass
   // should run (latched, same group, window still matches); nullopt means
   // "treat this release as an ordinary single toggle".
-  std::optional<bool> ConsumeOnDoubleClickRelease(
+  [[nodiscard]] std::optional<bool> ConsumeOnDoubleClickRelease(
       const tab_groups::TabGroupId& clicked,
       const std::optional<Snapshot>& groups);
 

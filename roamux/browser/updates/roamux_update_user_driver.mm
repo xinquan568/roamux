@@ -3,6 +3,7 @@
 
 #include <utility>
 
+#include "base/logging.h"
 #include "base/strings/sys_string_conversions.h"
 
 @implementation RoamuxUpdateUserDriver {
@@ -39,6 +40,7 @@
 - (void)consumeFoundReplyWith:(SPUUserUpdateChoice)choice {
   void (^reply)(SPUUserUpdateChoice) = self.foundReply;
   if (!reply) {
+    DVLOG(1) << "Roamux updater has no pending offer reply";
     return;
   }
   self.foundReply = nil;

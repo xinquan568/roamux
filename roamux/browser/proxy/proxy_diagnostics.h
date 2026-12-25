@@ -31,7 +31,7 @@ struct TestUrlOutcome {
 
 // http/https only, no credentials, no whitespace or control characters (raw or
 // percent-decoded).
-TestUrlOutcome ValidateTestUrl(std::string_view raw);
+[[nodiscard]] TestUrlOutcome ValidateTestUrl(std::string_view raw);
 
 enum class ReadoutState {
   kIdle,
@@ -53,15 +53,17 @@ struct ReadoutResult {
 };
 
 // Readout 1. `info` is present iff `net_error == net::OK` (the mojo contract).
-ReadoutResult ClassifyLookup(int net_error,
-                             const std::optional<net::ProxyInfo>& info);
+[[nodiscard]] ReadoutResult ClassifyLookup(
+    int net_error,
+    const std::optional<net::ProxyInfo>& info);
 
 // Readout 2, precedence-ordered and total: the first matching rule of the
 // twelve in roam-324's plan wins. `redirect_target` is empty unless the
 // redirect callback recorded one.
-ReadoutResult ClassifyTestRequest(int net_error,
-                                  std::optional<int> http_status_code,
-                                  const GURL& redirect_target);
+[[nodiscard]] ReadoutResult ClassifyTestRequest(
+    int net_error,
+    std::optional<int> http_status_code,
+    const GURL& redirect_target);
 
 }  // namespace roamux::proxy
 

@@ -5,6 +5,7 @@
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/strings/string_number_conversions.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/profile.h"
@@ -104,6 +105,7 @@ void DoOpenSubfolderGroups(Profile* profile,
 
   if (tabs->count() == 0) {
     opened->GetWindow()->Close();
+    DVLOG(1) << "Roamux bookmark group open produced no tabs";
     return;
   }
   tabs->ActivateTabAt(0);
@@ -193,6 +195,7 @@ bool ValidateAndOpenSubfolderGroups(BrowserWindowInterface* source,
                                     const bookmarks::BookmarkNode* folder) {
   if (!source ||
       GetQualifyingSubfolderCountForMenus(source->GetProfile(), folder) == 0) {
+    DVLOG(1) << "Roamux bookmark group open rejected by eligibility check";
     return false;
   }
   OpenSubfolderGroupsInNewWindow(source, BuildSubfolderGroupPlans(*folder));

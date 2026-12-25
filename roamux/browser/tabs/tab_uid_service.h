@@ -40,7 +40,7 @@ class TabUidService : public KeyedService {
   // Frees `tab_id`'s uid (tab closed) — the uid becomes adoptable again.
   void Unregister(SessionID tab_id);
 
-  std::optional<std::string> GetUidForTab(SessionID tab_id) const;
+  [[nodiscard]] std::optional<std::string> GetUidForTab(SessionID tab_id) const;
   bool IsLive(const std::string& uid) const;
 
  private:

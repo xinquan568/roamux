@@ -62,7 +62,7 @@ class InitialUrlRefreshScheduler {
     // item was ineligible or gone, in which case the scheduler advances
     // IMMEDIATELY and the skip does NOT consume the min_spacing floor.
     // Must not re-enter the scheduler other than via NotifyItemSettled.
-    virtual bool StartItem(size_t index) = 0;
+    [[nodiscard]] virtual bool StartItem(size_t index) = 0;
 
     // True while an app-modal dialog is on screen (§2.7): defer by `interval`
     // and re-check. Nothing is skipped while deferring.

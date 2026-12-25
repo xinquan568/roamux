@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "roamux/browser/tabs/shortcut_registry.h"
 
+#include "base/logging.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "roamux/common/roamux_features.h"
@@ -102,6 +103,7 @@ std::optional<Chord> Chord::FromDict(const base::DictValue& dict) {
   std::optional<bool> opt = dict.FindBool("opt");
   std::optional<int> keycode = dict.FindInt("keycode");
   if (!cmd || !shift || !ctrl || !opt || !keycode) {
+    DVLOG(1) << "Roamux invalid stored shortcut fields";
     return std::nullopt;
   }
   chord.cmd = *cmd;
@@ -148,16 +150,19 @@ RebindResult ValidateRebind(const PrefService* prefs,
   // least one non-shift modifier.
   if (chord.keycode < 0 || chord.keycode > 0x7F ||
       !(chord.cmd || chord.ctrl || chord.opt)) {
+    DVLOG(1) << "Roamux invalid shortcut key or modifiers";
     return RebindResult::kInvalid;
   }
   for (const Chord& taken : reserved) {
     if (taken == chord) {
+      DVLOG(1) << "Roamux shortcut conflicts with reserved binding";
       return RebindResult::kConflictsReserved;
     }
   }
   for (const RoamuxShortcut* other : EnabledShortcuts(table)) {
     if (other->command_id != entry.command_id &&
         GetCurrentChord(prefs, *other) == chord) {
+      DVLOG(1) << "Roamux shortcut conflicts with another command";
       return RebindResult::kConflictsRoamux;
     }
   }

@@ -22,8 +22,9 @@ void ShowEditInitialUrlDialog(content::WebContents* contents);
 // Testing seam: the dialog's validate+accept path without native UI —
 // returns false (no write) when `text` is empty, has internal ASCII
 // whitespace, or does not fix up to an allowed initial URL.
-bool SubmitEditInitialUrlForTesting(content::WebContents* contents,
-                                    const std::string& text);
+[[nodiscard]] bool SubmitEditInitialUrlForTesting(
+    content::WebContents* contents,
+    const std::string& text);
 
 }  // namespace roamux::tabs
 
