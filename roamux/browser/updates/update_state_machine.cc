@@ -81,6 +81,8 @@ UpdateSnapshot UpdateStateMachine::OnEvent(const UpdateEvent& event) {
     case UpdateEventType::kError:
       snapshot_.status = UpdateStatus::kError;
       snapshot_.error = event.error;
+      snapshot_.error_domain = event.error_domain;
+      snapshot_.error_code = event.error_code;
       break;
   }
   return snapshot_;

@@ -2,6 +2,8 @@
 #ifndef ROAMUX_BROWSER_UPDATES_UPDATE_STATE_MACHINE_H_
 #define ROAMUX_BROWSER_UPDATES_UPDATE_STATE_MACHINE_H_
 
+#include <stdint.h>
+
 #include <string>
 
 // The pure Termixion update state machine (roam-85, I-6.5). No Sparkle, no
@@ -48,7 +50,9 @@ struct UpdateEvent {
   std::string version;
   std::string date;
   std::string notes;
-  std::string error;
+  std::string error;  // Diagnostic detail, possibly localized or empty.
+  std::string error_domain;
+  int64_t error_code = 0;
   int64_t received = 0;
   int64_t total = 0;
 };
@@ -63,6 +67,8 @@ struct UpdateSnapshot {
   std::string date;
   std::string notes;
   std::string error;
+  std::string error_domain;
+  int64_t error_code = 0;
   double progress = 0.0;  // 0..1 while downloading
 };
 

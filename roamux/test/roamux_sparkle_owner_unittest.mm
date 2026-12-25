@@ -152,10 +152,53 @@ TEST_F(RoamuxSparkleOwnerTest, StartFailureFormatsLogsAndReplaysToEveryLateSink)
   ASSERT_EQ(1u, first->size());
   EXPECT_EQ(UpdateEventType::kError, (*first)[0].type);
   EXPECT_EQ(ExpectedStartError(), (*first)[0].error);
+  EXPECT_EQ(kDomain, (*first)[0].error_domain);
+  EXPECT_EQ(SUInvalidFeedURLError, (*first)[0].error_code);
   std::vector<UpdateEvent>* second = Subscribe(owner.get());
   ASSERT_EQ(1u, second->size());
   EXPECT_EQ(ExpectedStartError(), (*second)[0].error);
+  EXPECT_EQ(kDomain, (*second)[0].error_domain);
+  EXPECT_EQ(SUInvalidFeedURLError, (*second)[0].error_code);
   EXPECT_EQ(1u, first->size()) << "a later subscription must not re-notify earlier sinks";
+}
+
+TEST_F(RoamuxSparkleOwnerTest, DriverPreservesNSErrorThroughSnapshot) {
+  Owner owner = CreateSparkleOwnerForTesting(Started());
+  RoamuxUpdateService service(owner.get());
+  RoamuxUpdateUserDriver* driver = DriverForTesting(owner.get());
+  NSError* error =
+      [NSError errorWithDomain:SUSparkleErrorDomain
+                          code:SUSignatureError
+                      userInfo:@{NSLocalizedDescriptionKey : @"验证失败"}];
+  [driver showUpdaterError:error
+           acknowledgement:^{
+           }];
+  const UpdateSnapshot& snapshot = service.snapshot_for_testing();
+  EXPECT_EQ(UpdateStatus::kError, snapshot.status);
+  EXPECT_EQ(kDomain, snapshot.error_domain);
+  EXPECT_EQ(3001, snapshot.error_code);
+  EXPECT_EQ("验证失败", snapshot.error);
+
+  [driver showUpdaterError:[NSError errorWithDomain:NSURLErrorDomain
+                                               code:NSURLErrorTimedOut
+                                           userInfo:nil]
+           acknowledgement:^{
+           }];
+  EXPECT_EQ("NSURLErrorDomain", snapshot.error_domain);
+  EXPECT_EQ(-1001, snapshot.error_code);
+
+  [driver showUserInitiatedUpdateCheckWithCancellation:^{
+  }];
+  EXPECT_TRUE(snapshot.error.empty());
+  EXPECT_TRUE(snapshot.error_domain.empty());
+  EXPECT_EQ(0, snapshot.error_code);
+  [driver
+      showUpdateNotFoundWithError:[NSError errorWithDomain:SUSparkleErrorDomain
+                                                      code:SUNoUpdateError
+                                                  userInfo:nil]
+                  acknowledgement:^{
+                  }];
+  EXPECT_EQ(UpdateStatus::kUpToDate, snapshot.status);
 }
 
 TEST_F(RoamuxSparkleOwnerTest, StartedOwnerEnablesAutomaticChecksAndReplaysNothing) {

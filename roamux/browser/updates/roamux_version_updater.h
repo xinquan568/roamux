@@ -2,7 +2,10 @@
 #ifndef ROAMUX_BROWSER_UPDATES_ROAMUX_VERSION_UPDATER_H_
 #define ROAMUX_BROWSER_UPDATES_ROAMUX_VERSION_UPDATER_H_
 
+#include <stdint.h>
+
 #include <string>
+#include <string_view>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
@@ -27,8 +30,7 @@ enum class UpdateErrorClass {
   kDownloadFailed,   // download interrupted
   kSignatureFailed,  // EdDSA verification failed — security-relevant
   kInstallFailed,    // install step failed
-  // roam-287 (grill H10): the Sparkle updater never started (a configuration
-  // failure at launch, tagged by the owner) — dead for the process, no retry.
+  // The updater cannot run in this configuration, including a failed start.
   kUpdaterUnavailable,
 };
 
@@ -44,9 +46,12 @@ struct MappedStatus {
 // roam-160 table. Exhaustively unit-tested; the adapter is a thin shell.
 MappedStatus MapSnapshot(const UpdateSnapshot& snapshot);
 
-// Pure classifier over the Sparkle error text (the conformer's message).
+// The owner's start-failure tag takes precedence over NSError identity.
+// Only legacy, domain-less callers use the diagnostic text as a fallback.
 [[nodiscard]] UpdateErrorClass ClassifyUpdateError(
-    const std::string& error_text);
+    std::string_view error_text,
+    std::string_view error_domain = {},
+    int64_t error_code = 0);
 
 class RoamuxVersionUpdater : public VersionUpdater {
  public:
