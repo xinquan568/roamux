@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 5386c52..0296fc8 100644
+index 5386c52..8c5a41f 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
 @@ -1806,6 +1806,13 @@ source_set("core") {
@@ -16,6 +16,14 @@ index 5386c52..0296fc8 100644
        "icon_loader_mac.mm",
        "memory_details_mac.cc",
        "platform_util_mac.mm",
+@@ -1822,6 +1829,7 @@ source_set("core") {
+       ":fullscreen",
+       ":global_keyboard_shortcuts_mac",
+       ":shutdown_watchdog_mac",
++      "//chrome/app:command_ids",
+       "//chrome/app_shim",
+       "//chrome/browser/apps/app_shim",
+       "//chrome/browser/enterprise/connectors/device_trust/key_management/core/mac",
 diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
 index 4e41528..34877fa 100644
 --- a/chrome/browser/global_keyboard_shortcuts_mac.mm

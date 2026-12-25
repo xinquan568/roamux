@@ -325,18 +325,38 @@ index 10bea46..2453c03 100644
    promoteUpdater() {
      chrome.send('promoteUpdater');
 diff --git a/chrome/browser/ui/webui/help/BUILD.gn b/chrome/browser/ui/webui/help/BUILD.gn
-index 45aa604..a36c835 100644
+index 45aa604..b3f98ca 100644
 --- a/chrome/browser/ui/webui/help/BUILD.gn
 +++ b/chrome/browser/ui/webui/help/BUILD.gn
-@@ -3,6 +3,7 @@
+@@ -3,10 +3,25 @@
  # found in the LICENSE file.
  
  import("//chrome/common/features.gni")
 +import("//roamux/build/buildflags.gni")  # roam-160: roamux_enable_sparkle
++
++# The Sparkle adapter implements VersionUpdater and is created by :help.
++# Give both targets access to the interface without a back edge to :help.
++if (is_mac && roamux_enable_sparkle) {
++  source_set("version_updater_interface") {
++    public = [ "version_updater.h" ]
++    public_deps = [ "//base" ]
++  }
++}
  
  source_set("help") {
-   public = [ "version_updater.h" ]
-@@ -47,8 +48,19 @@ source_set("help") {
+-  public = [ "version_updater.h" ]
+-  public_deps = [ "//base" ]
++  if (is_mac && roamux_enable_sparkle) {
++    public = []
++    public_deps = [ ":version_updater_interface" ]
++  } else {
++    public = [ "version_updater.h" ]
++    public_deps = [ "//base" ]
++  }
+   deps = [ "//chrome/browser/upgrade_detector" ]
+ 
+   if (is_chromeos) {
+@@ -47,8 +62,16 @@ source_set("help") {
        "//chrome/app:generated_resources_grit",
        "//chrome/browser/updater",
        "//chrome/updater:browser_sources",
@@ -344,13 +364,10 @@ index 45aa604..a36c835 100644
        "//ui/base",
      ]
 +    if (roamux_enable_sparkle) {
-+      sources += [
-+        "//roamux/browser/updates/roamux_version_updater.cc",
-+        "//roamux/browser/updates/roamux_version_updater.h",
-+      ]
 +      deps += [
 +        "//chrome/browser/profiles:profile",
 +        "//roamux/browser/updates:update_service",
++        "//roamux/browser/updates:version_updater",
 +      ]
 +    }
      frameworks = [ "Foundation.framework" ]

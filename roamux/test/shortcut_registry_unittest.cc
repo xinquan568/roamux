@@ -5,7 +5,10 @@
 
 #include "roamux/browser/tabs/shortcut_registry.h"
 
+#include <set>
+
 #include "base/test/scoped_feature_list.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/testing_pref_service.h"
 #include "roamux/common/roamux_features.h"
@@ -23,11 +26,13 @@ constexpr Chord kCtrlCmdR{.cmd = true, .ctrl = true, .keycode = 0x0F};
 constexpr Chord kCtrlCmdT{.cmd = true, .ctrl = true, .keycode = 0x11};
 constexpr Chord kCtrlCmdY{.cmd = true, .ctrl = true, .keycode = 0x10};
 
+constexpr int kFakeE4CommandId = 90001;
 constexpr RoamuxShortcut kTestTable[] = {
-    {34068, "reload_initial_url", "Reload initial URL", &features::kInitialUrl,
-     kCtrlCmdR},
+    {IDC_RELOAD_INITIAL_URL, "reload_initial_url", "Reload initial URL",
+     &features::kInitialUrl, kCtrlCmdR},
     // The E4-shape proof: one added row, its own feature, nothing else.
-    {90001, "fake_e4_command", "Fake E4", &kFakeE4Feature, kCtrlCmdT},
+    {kFakeE4CommandId, "fake_e4_command", "Fake E4", &kFakeE4Feature,
+     kCtrlCmdT},
 };
 
 class ShortcutRegistryTest : public testing::Test {
@@ -62,7 +67,7 @@ TEST_F(ShortcutRegistryTest, PerEntryFeatureGating) {
   features.InitWithFeatures({features::kInitialUrl}, {kFakeE4Feature});
   auto enabled = EnabledShortcuts(kTestTable);
   ASSERT_EQ(1u, enabled.size());
-  EXPECT_EQ(34068, enabled[0]->command_id);
+  EXPECT_EQ(IDC_RELOAD_INITIAL_URL, enabled[0]->command_id);
   // The disabled entry neither dispatches nor conflicts.
   EXPECT_EQ(-1, CommandForChord(&pref_service_, kTestTable, kCtrlCmdT));
   EXPECT_EQ(RebindResult::kOk, ValidateRebind(&pref_service_, kTestTable,
@@ -74,7 +79,8 @@ TEST_F(ShortcutRegistryTest, FakeE4EntryParticipatesByTableRowAlone) {
   features.InitWithFeatures({features::kInitialUrl, kFakeE4Feature}, {});
   auto enabled = EnabledShortcuts(kTestTable);
   ASSERT_EQ(2u, enabled.size());
-  EXPECT_EQ(90001, CommandForChord(&pref_service_, kTestTable, kCtrlCmdT));
+  EXPECT_EQ(kFakeE4CommandId,
+            CommandForChord(&pref_service_, kTestTable, kCtrlCmdT));
   // Cross-entry conflict now applies.
   EXPECT_EQ(
       RebindResult::kConflictsRoamux,
@@ -115,11 +121,13 @@ TEST_F(ShortcutRegistryTest, DispatchHonorsOverride) {
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeature(features::kInitialUrl);
   const RoamuxShortcut& entry = kTestTable[0];
-  EXPECT_EQ(34068, CommandForChord(&pref_service_, kTestTable, kCtrlCmdR));
+  EXPECT_EQ(IDC_RELOAD_INITIAL_URL,
+            CommandForChord(&pref_service_, kTestTable, kCtrlCmdR));
   StoreRebind(&pref_service_, entry, kCtrlCmdY);
   EXPECT_EQ(-1, CommandForChord(&pref_service_, kTestTable, kCtrlCmdR))
       << "the old chord must stop dispatching";
-  EXPECT_EQ(34068, CommandForChord(&pref_service_, kTestTable, kCtrlCmdY));
+  EXPECT_EQ(IDC_RELOAD_INITIAL_URL,
+            CommandForChord(&pref_service_, kTestTable, kCtrlCmdY));
 }
 
 TEST_F(ShortcutRegistryTest, ProductionTableShape) {
@@ -138,28 +146,34 @@ TEST_F(ShortcutRegistryTest, ProductionTableShape) {
 
   auto table = AllShortcuts();
   ASSERT_EQ(5u, table.size());
+  std::set<int> command_ids;
+  for (const auto& entry : table) {
+    EXPECT_TRUE(command_ids.insert(entry.command_id).second)
+        << "Duplicate command ID " << entry.command_id << " for "
+        << entry.pref_key;
+  }
 
-  EXPECT_EQ(34068, table[0].command_id);
+  EXPECT_EQ(IDC_RELOAD_INITIAL_URL, table[0].command_id);
   EXPECT_STREQ("reload_initial_url", table[0].pref_key);
   EXPECT_EQ(&features::kInitialUrl, table[0].feature);
   EXPECT_EQ(kCtrlCmdR, table[0].default_chord);
 
-  EXPECT_EQ(33010, table[1].command_id);
+  EXPECT_EQ(IDC_TAB_VISIT_BACK, table[1].command_id);
   EXPECT_STREQ("tab_visit_back", table[1].pref_key);
   EXPECT_EQ(&features::kTabVisitNav, table[1].feature);
   EXPECT_EQ(kCtrlCmdLeftBracket, table[1].default_chord);
 
-  EXPECT_EQ(33011, table[2].command_id);
+  EXPECT_EQ(IDC_TAB_VISIT_FORWARD, table[2].command_id);
   EXPECT_STREQ("tab_visit_forward", table[2].pref_key);
   EXPECT_EQ(&features::kTabVisitNav, table[2].feature);
   EXPECT_EQ(kCtrlCmdRightBracket, table[2].default_chord);
 
-  EXPECT_EQ(33012, table[3].command_id);
+  EXPECT_EQ(IDC_ROAMUX_TOGGLE_TAB_STRIP, table[3].command_id);
   EXPECT_STREQ("toggle_tab_strip", table[3].pref_key);
   EXPECT_EQ(&features::kTabStripToggleShortcut, table[3].feature);
   EXPECT_EQ(kCtrlCmdT, table[3].default_chord);
 
-  EXPECT_EQ(33013, table[4].command_id);
+  EXPECT_EQ(IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS, table[4].command_id);
   EXPECT_STREQ("refresh_all_initial_urls", table[4].pref_key);
   EXPECT_EQ(&features::kRefreshAllInitialUrls, table[4].feature);
   EXPECT_EQ((Chord{.cmd = true,

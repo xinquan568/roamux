@@ -361,9 +361,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxInitialUrlEditTest,
   // Rebind, rebuild, and assert the EXACT new chord — not merely that it moved.
   const tabs::RoamuxShortcut* row = nullptr;
   for (const tabs::RoamuxShortcut& entry : tabs::AllShortcuts()) {
-    // The registry keys on the CHROME command id (33013), not this menu's
-    // submenu id (2113) — the same two-id-space trap that hid the production
-    // bug this test caught.
+    // Registry entries use Chrome command IDs. The submenu has its own IDs.
     if (entry.command_id == IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS) {
       row = &entry;
       break;

@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Additive //roamux/browser/updates — the update state machine + service (E6,
-# roam-85). The pure state machine is a low target (no Sparkle/Chrome); the
-# ObjC++ service/factory live in the flag-gated :update_service source_set
-# (roam-140: extracted from patch 0026's inline `sources +=` block so the
-# settings SettingsUI Mojo binder can depend on it as a real GN target).
+
+# The service and the About adapter share the pure C++ update state and
+# command interface. Neither depends on the other's implementation.
 
 import("//roamux/build/buildflags.gni")
 
@@ -11,22 +9,14 @@ source_set("update_state_machine") {
   sources = [
     "update_state_machine.cc",
     "update_state_machine.h",
+    "version_updater_seam.h",
   ]
-  deps = [ "//base" ]
+  public_deps = [ "//base" ]
 }
 
-# roam-140 (B0): the per-profile RoamuxUpdateService + its factory — the facade
-# over the ONE process-wide Sparkle owner. Extracted from patch 0026's inline
-# `sources +=` on chrome/browser/profiles:profiles_extra_parts_impl so both that
-# target (KeyedService registration) and chrome/browser/ui's SettingsUI (Mojo
-# binder) can dep it. ObjC++ + Sparkle-linked; flag-on only. Carries the same
-# deps/config the old inline block used, plus //chrome/browser/profiles:profile
-# (which the inline block got for free from its host target), and MINUS the old
-# //roamux/app:sparkle_updater dep — the service no longer references
-# roamux/app (the menu-routing seam is retired), and dropping it keeps
-# //roamux/app:sparkle_updater -> :update_service (InitSparkleUpdater's shared
-# owner accessor, roam-140) acyclic.
 if (roamux_enable_sparkle) {
+  # The app and profile registration code share the process-wide Sparkle
+  # owner through this target (roam-140).
   source_set("update_service") {
     sources = [
       "roamux_update_service.h",
@@ -35,13 +25,23 @@ if (roamux_enable_sparkle) {
       "roamux_update_service_factory.h",
       "roamux_update_user_driver.h",  # roam-287: the conformer, test-reachable
       "roamux_update_user_driver.mm",
-      "version_updater_seam.h",
     ]
-    deps = [
-      "//chrome/browser/profiles:profile",
-      ":update_state_machine",
-    ]
+    public_deps = [ ":update_state_machine" ]
+    deps = [ "//chrome/browser/profiles:profile" ]
     configs += [ "//roamux/app:sparkle_link" ]
     frameworks = [ "AppKit.framework" ]
+  }
+
+  # Help creates the adapter. Depend only on its interface to avoid a cycle.
+  source_set("version_updater") {
+    sources = [
+      "roamux_version_updater.cc",
+      "roamux_version_updater.h",
+    ]
+    public_deps = [
+      ":update_state_machine",
+      "//base",
+      "//chrome/browser/ui/webui/help:version_updater_interface",
+    ]
   }
 }

@@ -9,7 +9,7 @@
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
-#include "chrome/browser/ui/webui/help/version_updater.h"  // nogncheck
+#include "chrome/browser/ui/webui/help/version_updater.h"
 #include "roamux/browser/updates/version_updater_seam.h"
 
 // roam-160: Chromium's VersionUpdater implemented over the Roamux Sparkle
@@ -18,9 +18,7 @@
 // NEED_PERMISSION_TO_UPDATE). Selected by patch 0040 in
 // VersionUpdater::Create() under ROAMUX_ENABLE_SPARKLE; commands from the
 // About WebUI arrive via patch 0040's AboutHandler messages, which call the
-// UpdateCommands seam directly. This file is roamux-owned but compiled into
-// the upstream target that owns version_updater_mac.mm (the §12.2
-// compiled-into pattern — no GN cycle).
+// UpdateCommands seam directly.
 namespace roamux::updates {
 
 // The plain-language error classes of the issue's copy table. Signature

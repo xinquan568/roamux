@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_keyboard_shortcuts_mac.h"
 #include "chrome/browser/profiles/profile.h"
@@ -22,12 +23,6 @@
 namespace roamux::tabs {
 
 namespace {
-
-// Keep in sync with chrome/app/chrome_command_ids.h (roam-214 patch 0053)
-// and shortcut_registry.cc.
-constexpr int kIdcToggleTabStrip = 33012;
-// Keep in sync with chrome/app/chrome_command_ids.h (roam-269 patch 0065).
-constexpr int kIdcRefreshAllInitialUrls = 33013;
 
 Chord ChordFromEvent(NSEvent* event) {
   const NSUInteger modifiers = [event modifierFlags];
@@ -91,16 +86,16 @@ BrowserWindowInterface* BrowserForEventWindow(NSEvent* event) {
 // wrong strip, but a misrouted refresh-all re-navigates every tab of a window
 // that never bound the chord, possibly in another profile.
 bool IsEventWindowResolved(int command_id) {
-  return command_id == kIdcToggleTabStrip ||
-         command_id == kIdcRefreshAllInitialUrls;
+  return command_id == IDC_ROAMUX_TOGGLE_TAB_STRIP ||
+         command_id == IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS;
 }
 
 // Availability of an event-window-resolved command against its target window.
 bool IsAvailableForTarget(int command_id, BrowserWindowInterface* target) {
   switch (command_id) {
-    case kIdcToggleTabStrip:
+    case IDC_ROAMUX_TOGGLE_TAB_STRIP:
       return tabs_toggle::CanToggleTabStrip(target);
-    case kIdcRefreshAllInitialUrls:
+    case IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS:
       return CanRefreshAllInitialUrls(target);
     default:
       return true;
