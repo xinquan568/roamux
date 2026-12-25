@@ -1176,8 +1176,16 @@ std::string InSectionScript(const std::string& body) {
       const $ = id => section.shadowRoot.querySelector('#' + id);
       const text = id => $(id)?.textContent.trim() || '';
       if (!await waitUntil(() => text('roamuxProxyOwner'))) return 'no-state';
-      // Apply and Reset fetch fresh state even if the visible values are
-      // unchanged. Wait for that answer before inspecting the owner or prefs.
+      const edit = (id, value) => {
+        $(id).value = value;
+        $(id).dispatchEvent(new Event('input'));
+      };
+      // Wait for the browser's reply, not the value already in the input.
+      const apply = async () => {
+        $('roamuxProxyApply').click();
+        return waitUntil(() => !$('roamuxProxySaved').hidden);
+      };
+      // Reset fetches fresh state even if the visible values are unchanged.
       const clickAndWaitForState = async id => {
         const previous = section.state_;
         $(id).click();
@@ -1230,17 +1238,57 @@ class RoamuxProxySectionDomTest : public RoamuxProxyHandlerTest {
 };
 
 IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
+                       SystemShowsMacLinkAndCollapsesAdvancedControls) {
+  prefs()->ClearPref(kWebRTCIPHandlingPolicy);
+  EXPECT_EQ("ok", content::EvalJs(NavigateToSystemSettings(), InSectionScript(R"(
+      if ($('roamuxProxyMode').value !== 'system') return 'wrong-mode';
+      if ($('roamuxProxyOpenSystem').hidden) return 'missing-system-link';
+      if (!$('roamuxProxyAuthNote').hidden) return 'auth-note-shown';
+      if (!$('roamuxProxyActions').hidden) return 'actions-shown';
+      if (!$('roamuxProxyApply').disabled) return 'clean-apply-enabled';
+      const toggle = $('roamuxProxyAdvancedToggle');
+      const panel = $('roamuxProxyAdvanced');
+      if (toggle.expanded || panel.opened) return 'advanced-open';
+      if (!panel.contains($('roamuxProxyWebRtc')) ||
+          !panel.contains($('roamuxProxyDiagnostics'))) return 'missing-controls';
+      toggle.click();
+      if (!await waitUntil(() => toggle.expanded && panel.opened))
+        return 'cannot-expand';
+      toggle.click();
+      if (!await waitUntil(() => !toggle.expanded && !panel.opened))
+        return 'cannot-collapse';
+      return 'ok';
+  )")));
+}
+
+IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
+                       AdvancedStartsOpenWhenWebRtcBlockingIsEnabled) {
+  prefs()->SetString(kWebRTCIPHandlingPolicy,
+                     blink::kWebRTCIPHandlingDisableNonProxiedUdp);
+  auto* page = NavigateToSystemSettings();
+  EXPECT_EQ(true, content::EvalJs(page, InSectionScript(R"(
+      return waitUntil(() => $('roamuxProxyWebRtc').checked &&
+          $('roamuxProxyAdvancedToggle').expanded &&
+          $('roamuxProxyAdvanced').opened);
+  )")));
+}
+
+IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
                        WebRtcDefaultOffAndRestoresAbsentUserPref) {
   prefs()->ClearPref(kWebRTCIPHandlingPolicy);
   auto* page = NavigateToSystemSettings();
-  ASSERT_EQ("ok", content::EvalJs(page, InSectionScript(R"(
+  const std::string body = base::StringPrintf(kChooseMode, "manual") + R"(
       const box = $('roamuxProxyWebRtc');
       if (box.checked || box.disabled) return 'wrong-default';
-      $('roamuxProxyHost').value = 'draft.example';
+      $('roamuxProxyAdvancedToggle').click();
+      if (!await waitUntil(() => $('roamuxProxyAdvanced').opened))
+        return 'cannot-expand';
+      edit('roamuxProxyHost', 'draft.example');
       box.click();
       if (!await waitUntil(() => box.checked)) return 'not-checked';
       return $('roamuxProxyHost').value === 'draft.example' ? 'ok' : 'lost-draft';
-  )")));
+  )";
+  ASSERT_EQ("ok", content::EvalJs(page, InSectionScript(body)));
   ASSERT_TRUE(base::test::RunUntil([&] {
     return prefs()->GetString(kWebRTCIPHandlingPolicy) ==
            blink::kWebRTCIPHandlingDisableNonProxiedUdp;
@@ -1268,6 +1316,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
   auto* page = NavigateToSystemSettings();
   ASSERT_EQ(true, content::EvalJs(page, InSectionScript(R"(
       const box = $('roamuxProxyWebRtc');
+      $('roamuxProxyAdvancedToggle').click();
+      if (!await waitUntil(() => $('roamuxProxyAdvanced').opened)) return false;
       box.click();
       return waitUntil(() => box.checked);
   )")));
@@ -1310,16 +1360,20 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
   const std::string body = base::StringPrintf(kChooseMode, "manual") + R"(
       if ($('roamuxProxyManualFields').hidden) return 'manual-fields-hidden';
       if (!$('roamuxProxyPacFields').hidden) return 'pac-fields-shown';
+      if (!$('roamuxProxyOpenSystem').hidden) return 'system-link-shown';
+      if ($('roamuxProxyAuthNote').hidden) return 'auth-note-hidden';
+      if ($('roamuxProxyApply').disabled) return 'mode-change-clean';
       $('roamuxProxyScheme').value = 'https';
       $('roamuxProxyScheme').dispatchEvent(new Event('change'));
-      $('roamuxProxyHost').value = 'ui.example';
-      $('roamuxProxyPort').value = '8080';
-      $('roamuxProxyBypass').value = '*.corp.example';
-      $('roamuxProxyApply').click();
-      if (!await waitUntil(() => $('roamuxProxyHost').value === 'ui.example' &&
-                                 !$('roamuxProxyHost').invalid)) {
-        return 'not-applied';
-      }
+      edit('roamuxProxyHost', 'ui.example');
+      edit('roamuxProxyPort', '8080');
+      edit('roamuxProxyBypass', '*.corp.example');
+      if (!await apply()) return 'not-applied';
+      if (text('roamuxProxySaved') !== 'Applied') return 'missing-confirmation';
+      if (!$('roamuxProxyApply').disabled) return 'still-dirty';
+      edit('roamuxProxyHost', 'draft.example');
+      if (!$('roamuxProxySaved').hidden) return 'stale-confirmation';
+      if ($('roamuxProxyApply').disabled) return 'edit-ignored';
       return 'ok';
   )";
   ASSERT_EQ("ok", content::EvalJs(web_contents, InSectionScript(body)));
@@ -1361,25 +1415,30 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
       if (shown.join('|') !== 'socks5|saved.example|3128|*.internal.example;') {
         return 'shown: ' + shown.join('|');
       }
-      // Apply again, touching nothing: the stored configuration must survive.
-      if (!await clickAndWaitForState('roamuxProxyApply')) return 'no-refresh';
+      const button = $('roamuxProxyApply');
+      if (!button.disabled) return 'clean-apply-enabled';
+      edit('roamuxProxyPort', '8080');
+      if (button.disabled) return 'port-edit-ignored';
+      edit('roamuxProxyPort', '3128');
+      if (!button.disabled) return 'reverted-port-still-dirty';
+      // Change only the host. The saved scheme, port and bypass must survive.
+      edit('roamuxProxyHost', 'changed.example');
+      if (!await apply()) return 'not-applied';
       return 'ok';
   )";
   EXPECT_EQ("ok", content::EvalJs(web_contents, InSectionScript(body)));
   const ProxyConfigDictionary stored(StoredConfig());
   std::string servers;
   ASSERT_TRUE(stored.GetProxyServer(&servers));
-  EXPECT_EQ("socks5://saved.example:3128", servers);
+  EXPECT_EQ("socks5://changed.example:3128", servers);
   std::string bypass;
   EXPECT_TRUE(stored.GetBypassList(&bypass));
   EXPECT_EQ("*.internal.example;", bypass)
-      << "re-applying an untouched form must not drop the bypass list";
+      << "changing only the host must not drop the bypass list";
 }
 
 // The order the user works in must not matter: typing an endpoint and THEN
-// changing its scheme has to keep what was typed. (A form model re-assigned on
-// the scheme change would push stale values back over the controls, which is
-// why the scheme selector has no change handler.)
+// changing its scheme has to keep what was typed.
 IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
                        ChangingSchemeAfterTypingKeepsTheTypedFields) {
   // Start from a SAVED configuration, so there are stale model values available
@@ -1393,9 +1452,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
       if (!await waitUntil(() => $('roamuxProxyHost').value === 'old.example')) {
         return 'host: ' + $('roamuxProxyHost').value;
       }
-      $('roamuxProxyHost').value = 'typed.example';
-      $('roamuxProxyPort').value = '2222';
-      $('roamuxProxyBypass').value = '*.typed.example';
+      edit('roamuxProxyHost', 'typed.example');
+      edit('roamuxProxyPort', '2222');
+      edit('roamuxProxyBypass', '*.typed.example');
       const scheme = $('roamuxProxyScheme');
       scheme.value = 'https';
       scheme.dispatchEvent(new Event('change'));
@@ -1405,11 +1464,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
       if (shown.join('|') !== 'typed.example|2222|*.typed.example') {
         return 'clobbered: ' + shown.join('|');
       }
-      $('roamuxProxyApply').click();
-      if (!await waitUntil(() => $('roamuxProxyHost').value === 'typed.example' &&
-                                 !$('roamuxProxyHost').invalid)) {
-        return 'not-applied';
-      }
+      if (!await apply()) return 'not-applied';
       return 'ok';
   )";
   ASSERT_EQ("ok", content::EvalJs(web_contents, InSectionScript(body)));
@@ -1449,17 +1504,18 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
   const std::string body = base::StringPrintf(kChooseMode, "pac") + R"(
       if ($('roamuxProxyPacFields').hidden) return 'pac-fields-hidden';
       if (!$('roamuxProxyManualFields').hidden) return 'manual-fields-shown';
+      if ($('roamuxProxyAuthNote').hidden) return 'auth-note-hidden';
       if (!$('roamuxProxyPacMandatory').checked) return 'new-pac-should-default-mandatory';
-      $('roamuxProxyPacUrl').value = 'https://pac.example/proxy.pac';
-      $('roamuxProxyPacMandatory').checked = false;
-      $('roamuxProxyApply').click();
-      if (!await waitUntil(() => $('roamuxProxyPacUrl').value ===
-                                 'https://pac.example/proxy.pac' &&
-                                 !$('roamuxProxyPacUrl').invalid)) {
-        return 'not-applied';
-      }
+      edit('roamuxProxyPacUrl', 'https://pac.example/proxy.pac');
+      $('roamuxProxyPacMandatory').click();
+      await nextRender();
+      if (!await apply()) return 'not-applied';
       // The choice comes back from the browser, not from the page's default.
       if ($('roamuxProxyPacMandatory').checked) return 'mandatory-came-back-true';
+      if (!$('roamuxProxyApply').disabled) return 'still-dirty';
+      $('roamuxProxyPacMandatory').click();
+      if (!await waitUntil(() => !$('roamuxProxyApply').disabled))
+        return 'mandatory-edit-ignored';
       return 'ok';
   )";
   ASSERT_EQ("ok", content::EvalJs(web_contents, InSectionScript(body)));
@@ -1478,6 +1534,8 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
   content::WebContents* web_contents = NavigateToSystemSettings();
   const std::string body = base::StringPrintf(kChooseMode, "direct") + R"(
       if (!$('roamuxProxyManualFields').hidden) return 'manual-fields-shown';
+      if (!$('roamuxProxyAuthNote').hidden) return 'auth-note-shown';
+      if (!$('roamuxProxyOpenSystem').hidden) return 'system-link-shown';
       return 'ok';
   )";
   ASSERT_EQ("ok", content::EvalJs(web_contents, InSectionScript(body)));
@@ -1493,13 +1551,15 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
                        InvalidInputExplainsItselfOnTheFieldAndWritesNothing) {
   content::WebContents* web_contents = NavigateToSystemSettings();
   const std::string body = base::StringPrintf(kChooseMode, "manual") + R"(
-      $('roamuxProxyHost').value = 'user:pass@ui.example';
-      $('roamuxProxyPort').value = '8080';
+      edit('roamuxProxyHost', 'user:pass@ui.example');
+      edit('roamuxProxyPort', '8080');
       $('roamuxProxyApply').click();
       if (!await waitUntil(() => $('roamuxProxyHost').invalid)) {
         return 'host-not-marked-invalid';
       }
       if ($('roamuxProxyPort').invalid) return 'wrong-field-marked';
+      if (!$('roamuxProxySaved').hidden) return 'invalid-marked-applied';
+      if ($('roamuxProxyApply').disabled) return 'invalid-draft-lost';
       return $('roamuxProxyHost').errorMessage;
   )";
   const std::string message =
@@ -1518,9 +1578,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
                        ARejectedBypassEntryIsNamedInTheFieldError) {
   content::WebContents* web_contents = NavigateToSystemSettings();
   const std::string body = base::StringPrintf(kChooseMode, "manual") + R"(
-      $('roamuxProxyHost').value = 'ui.example';
-      $('roamuxProxyPort').value = '8080';
-      $('roamuxProxyBypass').value = 'ok.example,10.0.0.0/999';
+      edit('roamuxProxyHost', 'ui.example');
+      edit('roamuxProxyPort', '8080');
+      edit('roamuxProxyBypass', 'ok.example,10.0.0.0/999');
       $('roamuxProxyApply').click();
       if (!await waitUntil(() => $('roamuxProxyBypass').invalid)) {
         return 'bypass-not-marked-invalid';
@@ -1704,9 +1764,9 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxySectionDomTest,
 
   content::WebContents* web_contents = NavigateToSystemSettings();
   const std::string body = R"(
-      if (!await waitUntil(() => $('roamuxProxyApply').disabled)) {
-        return 'apply-still-enabled';
-      }
+      if (!await waitUntil(() => $('roamuxProxyMode').disabled))
+        return 'mode-still-enabled';
+      if (!$('roamuxProxyApply').disabled) return 'apply-still-enabled';
       if ($('roamuxProxyReset').disabled) return 'reset-disabled';
       if (!await clickAndWaitForState('roamuxProxyReset')) return 'no-refresh';
       return text('roamuxProxyOwner');
