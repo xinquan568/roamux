@@ -154,7 +154,7 @@ void SparkleOwner::HandleStartResult(bool started, NSError* error) {
       base::StrCat({kUpdaterUnavailableErrorPrefix, "[", domain, " ",
                     base::NumberToString(error ? error.code : 0), "] ",
                     description});
-  LOG(ERROR) << "Sparkle updater failed to start with code " << error.code;
+  LOG(ERROR) << "Sparkle updater failed to start: " << *start_error_;
 }
 
 // static
