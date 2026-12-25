@@ -45,7 +45,8 @@ bool IsPositiveCorruptionError(int sqlite_error_code) {
 // Parses a strictly positive base-10 integer string with no surrounding
 // whitespace, sign, or trailing characters (unlike sqlite3_column_int64, which
 // accepts numeric prefixes such as "99junk").
-bool ParseStrictPositiveVersion(std::string_view value, int* out) {
+[[nodiscard]] bool ParseStrictPositiveVersion(std::string_view value,
+                                              int* out) {
   if (value.empty()) {
     return false;
   }
@@ -98,6 +99,7 @@ bool VisitsStore::TryOpenAndInit(const base::FilePath& db_path,
 
   if (!db_.Open(db_path)) {
     db_.Close();
+    DVLOG(1) << "Roamux journal database open failed";
     return false;
   }
   *init_status = InitSchema();
@@ -123,8 +125,7 @@ bool VisitsStore::Open(const base::FilePath& db_path) {
                            init_status == InitSchemaStatus::kIncompatibleSchema;
   if (!should_raze) {
     LOG(WARNING) << "Roamux settled-visit journal failed to open cleanly; "
-                    "preserving existing file at "
-                 << db_path;
+                    "preserving existing file.";
     last_open_outcome_ = OpenOutcome::kFailedPreservedFile;
     return false;
   }
@@ -134,8 +135,7 @@ bool VisitsStore::Open(const base::FilePath& db_path) {
   // no-open-connection precondition.
   if (!sql::Database::Delete(db_path)) {
     LOG(WARNING) << "Roamux settled-visit journal could not delete corrupt or "
-                    "incompatible database at "
-                 << db_path;
+                    "incompatible database.";
     last_open_outcome_ = OpenOutcome::kDeleteFailed;
     return false;
   }
@@ -144,15 +144,13 @@ bool VisitsStore::Open(const base::FilePath& db_path) {
   InitSchemaStatus retry_status = InitSchemaStatus::kError;
   if (TryOpenAndInit(db_path, &retry_corruption, &retry_status)) {
     LOG(WARNING) << "Roamux settled-visit journal razed and reopened corrupt "
-                    "or incompatible database at "
-                 << db_path;
+                    "or incompatible database.";
     last_open_outcome_ = OpenOutcome::kRazedAndReopened;
     return true;
   }
 
   LOG(WARNING) << "Roamux settled-visit journal razed corrupt or incompatible "
-                  "database but reopen failed at "
-               << db_path;
+                  "database but reopen failed.";
   last_open_outcome_ = OpenOutcome::kRazedAndFailed;
   return false;
 }
@@ -166,6 +164,7 @@ bool VisitsStore::OpenInMemory() {
   }
   db_.Close();
   last_open_outcome_ = OpenOutcome::kFailedPreservedFile;
+  LOG(ERROR) << "Roamux in-memory journal initialization failed";
   return false;
 }
 
@@ -192,11 +191,13 @@ VisitsStore::InitSchemaStatus VisitsStore::InitSchema() {
   // over an unmigrated v1/v2 schema and report kOpened despite missing columns.
   if (!sql::MetaTable::DoesTableExist(&db_) &&
       (db_.DoesTableExist("visits") || db_.DoesTableExist("tab_state"))) {
+    DVLOG(1) << "Roamux journal metadata table missing";
     return InitSchemaStatus::kError;
   }
 
   sql::MetaTable meta;
   if (!meta.Init(&db_, kCurrentVersion, kCompatibleVersion)) {
+    DVLOG(1) << "Roamux journal metadata initialization failed";
     return InitSchemaStatus::kError;
   }
 
@@ -214,13 +215,16 @@ VisitsStore::InitSchemaStatus VisitsStore::InitSchema() {
       !ParseStrictPositiveVersion(compatible_version_str,
                                   &compatible_version) ||
       compatible_version > version) {
+    DVLOG(1) << "Roamux journal version metadata unreadable or invalid";
     return InitSchemaStatus::kError;
   }
   if (compatible_version > kCurrentVersion) {
+    DVLOG(1) << "Roamux journal requires a newer schema";
     return InitSchemaStatus::kIncompatibleSchema;
   }
 
   if (!db_.Execute(kCreateVisits) || !db_.Execute(kCreateTabState)) {
+    DVLOG(1) << "Roamux journal table creation failed";
     return InitSchemaStatus::kError;
   }
   // Forward migration to v3. The `tab_state` table was created idempotently
@@ -233,14 +237,17 @@ VisitsStore::InitSchemaStatus VisitsStore::InitSchema() {
   if (version < kCurrentVersion) {
     sql::Transaction txn(&db_);
     if (!txn.Begin()) {
+      DVLOG(1) << "Roamux journal migration could not begin";
       return InitSchemaStatus::kError;
     }
     if (!db_.DoesColumnExist("visits", "tab_uid") &&
         !db_.Execute(
             "ALTER TABLE visits ADD COLUMN tab_uid TEXT NOT NULL DEFAULT ''")) {
+      DVLOG(1) << "Roamux journal migration could not add tab UID column";
       return InitSchemaStatus::kError;
     }
     if (!meta.SetVersionNumber(kCurrentVersion) || !txn.Commit()) {
+      DVLOG(1) << "Roamux journal migration could not save version or commit";
       return InitSchemaStatus::kError;
     }
   }
@@ -249,6 +256,7 @@ VisitsStore::InitSchemaStatus VisitsStore::InitSchema() {
 
 void VisitsStore::UpsertTabState(const TabStateRow& row) {
   if (!db_.is_open()) {
+    DVLOG(1) << "Roamux tab state write skipped because journal is closed";
     return;
   }
   sql::Statement s(db_.GetUniqueStatement(
@@ -265,6 +273,7 @@ void VisitsStore::UpsertTabState(const TabStateRow& row) {
 std::optional<TabStateRow> VisitsStore::GetTabState(
     const std::string& restore_key) {
   if (!db_.is_open()) {
+    DVLOG(1) << "Roamux tab state lookup skipped because journal is closed";
     return std::nullopt;
   }
   sql::Statement s(db_.GetUniqueStatement(
@@ -285,6 +294,7 @@ std::optional<TabStateRow> VisitsStore::GetTabState(
 std::vector<TabStateRow> VisitsStore::ReadTabStates() {
   std::vector<TabStateRow> rows;
   if (!db_.is_open()) {
+    DVLOG(1) << "Roamux tab state read skipped because journal is closed";
     return rows;
   }
   sql::Statement s(db_.GetUniqueStatement(
@@ -305,10 +315,12 @@ void VisitsStore::Append(const std::string& tab_uid,
                          const std::string& url,
                          base::Time visited_at) {
   if (!db_.is_open()) {
+    DVLOG(1) << "Roamux visit append skipped because journal is closed";
     return;
   }
   sql::Transaction transaction(&db_);
   if (!transaction.Begin()) {
+    LOG(WARNING) << "Roamux could not begin visit append transaction";
     return;
   }
 
@@ -318,6 +330,7 @@ void VisitsStore::Append(const std::string& tab_uid,
   insert.BindString(1, url);
   insert.BindInt64(2, ToStorage(visited_at));
   if (!insert.Run()) {
+    LOG(WARNING) << "Roamux visit insert failed";
     return;
   }
 
@@ -328,6 +341,7 @@ void VisitsStore::Append(const std::string& tab_uid,
       "(SELECT id FROM visits ORDER BY id DESC LIMIT ?)"));
   trim.BindInt64(0, static_cast<int64_t>(kMaxVisits));
   if (!trim.Run()) {
+    LOG(WARNING) << "Roamux visit history trim failed";
     return;
   }
 
@@ -337,6 +351,7 @@ void VisitsStore::Append(const std::string& tab_uid,
 std::vector<VisitRow> VisitsStore::ReadAll() {
   std::vector<VisitRow> rows;
   if (!db_.is_open()) {
+    DVLOG(1) << "Roamux visit read skipped because journal is closed";
     return rows;
   }
   sql::Statement s(db_.GetUniqueStatement(
@@ -354,22 +369,26 @@ std::vector<VisitRow> VisitsStore::ReadAll() {
 
 size_t VisitsStore::RowCount() {
   if (!db_.is_open()) {
+    DVLOG(1) << "Roamux visit count unavailable because journal is closed";
     return 0;
   }
   sql::Statement s(db_.GetUniqueStatement("SELECT COUNT(*) FROM visits"));
   if (s.Step()) {
     return static_cast<size_t>(s.ColumnInt64(0));
   }
+  LOG(WARNING) << "Roamux visit count query failed";
   return 0;
 }
 
 void VisitsStore::ClearForBrowsingDataRemoval(base::Time begin,
                                               base::Time end) {
   if (!db_.is_open()) {
+    LOG(WARNING) << "Roamux cannot clear visits because journal is closed";
     return;
   }
   sql::Transaction transaction(&db_);
   if (!transaction.Begin()) {
+    LOG(ERROR) << "Roamux could not begin visit removal transaction";
     return;
   }
 
@@ -387,6 +406,7 @@ void VisitsStore::ClearForBrowsingDataRemoval(base::Time begin,
   del.BindInt64(
       1, end.is_max() ? std::numeric_limits<int64_t>::max() : ToStorage(end));
   if (!del.Run()) {
+    LOG(ERROR) << "Roamux visit removal failed";
     return;
   }
 
@@ -398,6 +418,7 @@ void VisitsStore::ClearForBrowsingDataRemoval(base::Time begin,
       "DELETE FROM tab_state WHERE closed=1 AND restore_key NOT IN "
       "(SELECT DISTINCT tab_uid FROM visits WHERE tab_uid<>'')"));
   if (!gc.Run()) {
+    LOG(ERROR) << "Roamux orphaned tab state removal failed";
     return;
   }
 

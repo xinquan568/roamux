@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "roamux/browser/tabs/session_tab_extra_data.h"
 
+#include "base/logging.h"
 #include "components/sessions/core/session_command.h"
 #include "components/sessions/core/session_service_commands.h"
 #include "content/public/browser/web_contents.h"
@@ -13,6 +14,7 @@ std::vector<std::unique_ptr<sessions::SessionCommand>>
 BuildTabExtraDataCommands(content::WebContents* contents, SessionID tab_id) {
   std::vector<std::unique_ptr<sessions::SessionCommand>> commands;
   if (!contents || !tab_id.is_valid()) {
+    DVLOG(1) << "Roamux cannot serialize tab data without contents or ID";
     return commands;
   }
 

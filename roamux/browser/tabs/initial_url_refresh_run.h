@@ -60,7 +60,7 @@ class InitialUrlRefreshRun : public InitialUrlRefreshScheduler::Delegate,
 
  private:
   // InitialUrlRefreshScheduler::Delegate:
-  bool StartItem(size_t index) override;
+  [[nodiscard]] bool StartItem(size_t index) override;
   bool ShouldDefer() override;
   void OnRunFinished() override;
 

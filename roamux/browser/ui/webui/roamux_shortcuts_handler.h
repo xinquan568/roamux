@@ -28,8 +28,8 @@ class RoamuxShortcutsHandler : public settings::SettingsPageUIHandler {
 
   // Testing seams (drive the message paths directly).
   base::ListValue GetShortcutListForTesting();
-  std::string RebindForTesting(const std::string& pref_key,
-                               const base::DictValue& chord_dict);
+  [[nodiscard]] std::string RebindForTesting(const std::string& pref_key,
+                                             const base::DictValue& chord_dict);
 
  private:
   void HandleGetShortcuts(const base::ListValue& args);
@@ -38,8 +38,8 @@ class RoamuxShortcutsHandler : public settings::SettingsPageUIHandler {
   base::ListValue BuildShortcutList();
   // Returns "" on success, else the rejection reason
   // ("invalid" | "reserved" | "roamux").
-  std::string Rebind(const std::string& pref_key,
-                     const base::DictValue& chord_dict);
+  [[nodiscard]] std::string Rebind(const std::string& pref_key,
+                                   const base::DictValue& chord_dict);
 };
 
 }  // namespace roamux

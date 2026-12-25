@@ -84,10 +84,10 @@ class VisitsStore {
   // Opens (or creates) the on-disk database at `db_path`. Returns true iff the
   // store is open on return (`kOpened` or `kRazedAndReopened`). Non-corruption
   // failures preserve the on-disk file and leave `is_open() == false`.
-  bool Open(const base::FilePath& db_path);
+  [[nodiscard]] bool Open(const base::FilePath& db_path);
 
   // Opens a fresh in-memory database (OTR): nothing is ever written to disk.
-  bool OpenInMemory();
+  [[nodiscard]] bool OpenInMemory();
 
   // Appends a visit and trims the table back to kMaxVisits (oldest-out), in one
   // transaction. No-op if the store is not open.
@@ -115,7 +115,8 @@ class VisitsStore {
   void UpsertTabState(const TabStateRow& row);
 
   // The persisted state for `restore_key`, or nullopt if absent/not open.
-  std::optional<TabStateRow> GetTabState(const std::string& restore_key);
+  [[nodiscard]] std::optional<TabStateRow> GetTabState(
+      const std::string& restore_key);
 
   // All persisted tab states (by restore_key).
   std::vector<TabStateRow> ReadTabStates();
@@ -136,13 +137,13 @@ class VisitsStore {
   // Attempts to open `db_path` and run `InitSchema()` with an attempt-scoped
   // error callback capturing positive corruption codes. Guarantees `db_` is
   // closed on any failure and unregisters the error callback before returning.
-  bool TryOpenAndInit(const base::FilePath& db_path,
-                      bool* saw_corruption_error,
-                      InitSchemaStatus* init_status);
+  [[nodiscard]] bool TryOpenAndInit(const base::FilePath& db_path,
+                                    bool* saw_corruption_error,
+                                    InitSchemaStatus* init_status);
 
   // Initializes/migrates the schema (MetaTable, the `visits` table, and the
   // `tab_state` sidecar), advancing an older journal to the current version.
-  InitSchemaStatus InitSchema();
+  [[nodiscard]] InitSchemaStatus InitSchema();
 
   sql::Database db_;
   std::optional<OpenOutcome> last_open_outcome_;

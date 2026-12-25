@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "base/logging.h"
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -45,6 +46,7 @@ TestUrlOutcome ValidateTestUrl(std::string_view raw) {
   outcome.reason = kInvalidUrl;
   const std::string decoded = base::UnescapeBinaryURLComponent(raw);
   if (raw.empty() || HasSpaceOrControl(raw) || HasSpaceOrControl(decoded)) {
+    DVLOG(1) << "Roamux proxy test URL empty or contains invalid bytes";
     return outcome;
   }
   const GURL url(raw);
@@ -54,6 +56,7 @@ TestUrlOutcome ValidateTestUrl(std::string_view raw) {
   if (!url.is_valid() || !url.has_host() || url.host().empty() ||
       !(url.SchemeIs(url::kHttpScheme) || url.SchemeIs(url::kHttpsScheme)) ||
       url.has_username() || url.has_password()) {
+    DVLOG(1) << "Roamux proxy test URL rejected";
     return outcome;
   }
   outcome.ok = true;
@@ -71,6 +74,7 @@ ReadoutResult ClassifyLookup(int net_error,
     return Make(ReadoutState::kInterrupted, "interrupted", std::string());
   }
   if (net_error != net::OK || !info.has_value()) {
+    LOG(WARNING) << "Roamux proxy lookup failed with code " << net_error;
     return Make(ReadoutState::kFailed, "failed_generic",
                 net::ErrorToShortString(net_error));
   }
@@ -81,6 +85,7 @@ ReadoutResult ClassifyLookup(int net_error,
     return Make(ReadoutState::kOk, "multi_proxy_chain", std::string());
   }
   if (info->is_empty()) {
+    LOG(WARNING) << "Roamux proxy lookup returned no routes";
     return Make(ReadoutState::kFailed, "no_response", std::string());
   }
   const std::string pac_string = info->ToPacString();
@@ -110,13 +115,16 @@ ReadoutResult ClassifyTestRequest(int net_error,
 
   // 1. An observed 407 is the one observation the issue forbids losing.
   if (http_status_code == 407) {
+    DVLOG(1) << "Roamux proxy test requires authentication";
     return Make(ReadoutState::kFailed, "auth_required", error_name);
   }
   // 2-4. Transport outcomes that beat any status.
   if (net_error == net::ERR_INSUFFICIENT_RESOURCES) {
+    DVLOG(1) << "Roamux proxy test response exceeds size limit";
     return Make(ReadoutState::kFailed, "body_too_large", error_name);
   }
   if (net_error == net::ERR_TIMED_OUT) {
+    DVLOG(1) << "Roamux proxy test timed out";
     return Make(ReadoutState::kTimedOut, "timed_out", error_name);
   }
   if (net_error == net::ERR_ABORTED) {
@@ -125,6 +133,7 @@ ReadoutResult ClassifyTestRequest(int net_error,
   // 5. A redirect we intercepted, always with its target (the copy interpolates
   // it).
   if (!redirect_target.is_empty()) {
+    DVLOG(1) << "Roamux proxy test stopped at redirect";
     return Make(ReadoutState::kFailed, "redirected", redirect_target.spec());
   }
   if (http_status_code.has_value()) {
@@ -133,11 +142,13 @@ ReadoutResult ClassifyTestRequest(int net_error,
     // 8 precedes 9: a status that arrived alongside an error is a failure that
     // keeps BOTH, whatever the status was.
     if (net_error != net::OK) {
+      LOG(WARNING) << "Roamux proxy response failed with code " << net_error;
       return Make(ReadoutState::kFailed, "failed_generic",
                   base::StrCat({status_text, " ", error_name}));
     }
     // 9. Outside the HTTP range there is nothing to report as a result.
     if (status < 100 || status > 599) {
+      LOG(WARNING) << "Roamux proxy test returned invalid HTTP status";
       return Make(ReadoutState::kFailed, "no_response", status_text);
     }
     {
@@ -151,6 +162,7 @@ ReadoutResult ClassifyTestRequest(int net_error,
   }
   // 11. Neither a status nor an error to name.
   if (net_error == net::OK) {
+    LOG(WARNING) << "Roamux proxy test received no response";
     return Make(ReadoutState::kFailed, "no_response", std::string());
   }
   // 10. The proxy-path errors collapse onto one neutral reason, with the name
@@ -158,11 +170,13 @@ ReadoutResult ClassifyTestRequest(int net_error,
   if (net_error == net::ERR_PROXY_CONNECTION_FAILED ||
       net_error == net::ERR_PROXY_AUTH_UNSUPPORTED ||
       net_error == net::ERR_TUNNEL_CONNECTION_FAILED) {
+    LOG(WARNING) << "Roamux proxy unreachable with code " << net_error;
     return Make(ReadoutState::kFailed, "proxy_unreachable", error_name);
   }
   // 12. Anything else, including ERR_FAILED — which is what a dead
   // network-service pipe produces and is not attributable to the proxy
   // configuration.
+  LOG(WARNING) << "Roamux proxy test failed with code " << net_error;
   return Make(ReadoutState::kFailed, "failed_generic", error_name);
 }
 

@@ -163,7 +163,8 @@ class TabVisitTraversalCoordinator : public KeyedService {
   void ActivateLocation(const TabLocation& loc);
 
   // Resolve a uid to its live tab across the profile's Browsers, or nullopt.
-  std::optional<TabLocation> ResolveUid(const std::string& uid) const;
+  [[nodiscard]] std::optional<TabLocation> ResolveUid(
+      const std::string& uid) const;
   // The profile's currently-live tab uids.
   base::flat_set<std::string> CollectLiveUids() const;
   // The traversal reachable set: live uids, plus closed-but-reopenable uids
@@ -174,7 +175,7 @@ class TabVisitTraversalCoordinator : public KeyedService {
   bool ReopenClosedEnabled() const;
   // Try to reopen a closed-reopenable uid (via the injected ReopenFn) and
   // rebind its sidecar row (closed=false). Returns true if a tab was reopened.
-  bool TryReopenClosedUid(const std::string& uid);
+  [[nodiscard]] bool TryReopenClosedUid(const std::string& uid);
   // Flip the sidecar row to closed=false and drop the uid from the reopenable
   // cache (adding a tombstone so a stale async reload can't resurrect it).
   void RebindSidecar(const TabStateRow& row);

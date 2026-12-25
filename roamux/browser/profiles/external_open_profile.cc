@@ -5,6 +5,7 @@
 
 #include "base/command_line.h"
 #include "base/feature_list.h"
+#include "base/logging.h"
 #include "components/prefs/pref_service.h"
 #include "roamux/common/roamux_features.h"
 #include "roamux/common/roamux_prefs.h"
@@ -40,6 +41,7 @@ std::optional<base::FilePath> ResolveExternalOpenProfile(
     return std::nullopt;
   }
   if (!local_state) {
+    DVLOG(1) << "Roamux external open has no local state";
     return std::nullopt;
   }
   if (local_state->GetInteger(prefs::kExternalOpenMode) !=
@@ -53,15 +55,18 @@ std::optional<base::FilePath> ResolveExternalOpenProfile(
   const std::string base_name =
       local_state->GetString(prefs::kExternalOpenProfile);
   if (base_name.empty()) {
+    DVLOG(1) << "Roamux designated profile is unset";
     return std::nullopt;
   }
   // Guest/System are never designatable (D4).
   if (base_name == kGuestProfileDirName || base_name == kSystemProfileDirName) {
+    DVLOG(1) << "Roamux designated profile is ineligible";
     return std::nullopt;
   }
   const base::FilePath path = user_data_dir.Append(base_name);
   // Deleted/unregistered profile: silent fallback to current behavior.
   if (!profile_exists(path)) {
+    DVLOG(1) << "Roamux designated profile does not exist";
     return std::nullopt;
   }
   return path;

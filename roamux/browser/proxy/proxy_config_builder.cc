@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/logging.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
@@ -54,7 +55,8 @@ bool HasSpaceOrControl(std::string_view value) {
   return false;
 }
 
-std::optional<net::ProxyServer::Scheme> ParseScheme(std::string_view scheme) {
+[[nodiscard]] std::optional<net::ProxyServer::Scheme> ParseScheme(
+    std::string_view scheme) {
   if (scheme == "http") {
     return net::ProxyServer::SCHEME_HTTP;
   }
@@ -64,14 +66,15 @@ std::optional<net::ProxyServer::Scheme> ParseScheme(std::string_view scheme) {
   if (scheme == "socks5") {
     return net::ProxyServer::SCHEME_SOCKS5;
   }
+  DVLOG(1) << "Roamux unsupported proxy scheme";
   return std::nullopt;
 }
 
 // The canonical URI must survive the downstream parser as exactly one endpoint;
 // anything else means we would be storing a list or a per-scheme map behind a
 // single-endpoint field.
-bool SurvivesAsSingleEndpoint(const std::string& uri,
-                              const net::ProxyServer& server) {
+[[nodiscard]] bool SurvivesAsSingleEndpoint(const std::string& uri,
+                                            const net::ProxyServer& server) {
   net::ProxyConfig::ProxyRules rules;
   rules.ParseFromString(uri);
   return rules.type == net::ProxyConfig::ProxyRules::Type::PROXY_LIST &&
@@ -80,7 +83,7 @@ bool SurvivesAsSingleEndpoint(const std::string& uri,
          rules.single_proxies.First().First() == server;
 }
 
-Outcome BuildManual(const Input& input) {
+[[nodiscard]] Outcome BuildManual(const Input& input) {
   const std::optional<net::ProxyServer::Scheme> scheme =
       ParseScheme(input.scheme);
   if (!scheme.has_value()) {
@@ -146,7 +149,7 @@ Outcome BuildManual(const Input& input) {
   return outcome;
 }
 
-Outcome BuildPac(const Input& input) {
+[[nodiscard]] Outcome BuildPac(const Input& input) {
   const GURL url(input.pac_url);
   if (!url.is_valid()) {
     return Reject("pac_url", "pac_url");

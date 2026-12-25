@@ -41,19 +41,22 @@ base::Time FromChromeTime(int64_t microseconds) {
 // Opens `db_name` under the profile via a private temp COPY, so the live source
 // is never touched and a locked source cannot corrupt us. Returns false if the
 // source is absent or the copy/open fails.
-bool OpenCopied(const base::FilePath& profile_dir,
-                const base::FilePath::CharType* db_name,
-                base::ScopedTempDir* temp_dir,
-                sql::Database* db) {
+[[nodiscard]] bool OpenCopied(const base::FilePath& profile_dir,
+                              const base::FilePath::CharType* db_name,
+                              base::ScopedTempDir* temp_dir,
+                              sql::Database* db) {
   const base::FilePath source = profile_dir.Append(db_name);
   if (!base::PathExists(source)) {
+    DVLOG(1) << "Roamux Edge source database missing";
     return false;
   }
   if (!temp_dir->CreateUniqueTempDir()) {
+    LOG(WARNING) << "Roamux Edge import could not create temporary directory";
     return false;
   }
   const base::FilePath copy = temp_dir->GetPath().Append(db_name);
   if (!base::CopyFile(source, copy)) {
+    LOG(WARNING) << "Roamux Edge import could not copy source database";
     return false;
   }
   return db->Open(copy);
@@ -67,6 +70,7 @@ void CollectBookmarks(
   const std::string* type = node.FindString("type");
   const std::string* name = node.FindString("name");
   if (!type || !name) {
+    DVLOG(1) << "Roamux Edge bookmark missing type or name";
     return;
   }
   const std::u16string title = base::UTF8ToUTF16(*name);
@@ -97,6 +101,7 @@ void CollectBookmarks(
   }
   const std::string* url = node.FindString("url");
   if (!url) {
+    DVLOG(1) << "Roamux Edge bookmark missing URL";
     return;
   }
   user_data_importer::ImportedBookmarkEntry entry;
@@ -120,6 +125,7 @@ void CollectRoot(const base::DictValue& root,
                  std::vector<user_data_importer::ImportedBookmarkEntry>* out) {
   const base::ListValue* children = root.FindList("children");
   if (!children) {
+    DVLOG(1) << "Roamux Edge bookmark root missing children";
     return;
   }
   // Toolbar entries need a leading sentinel: ProfileWriter skips path[0] when
@@ -162,7 +168,7 @@ bool HasEdgeProfileData(const base::FilePath& dir) {
 // control bytes (FilePath truncates at NUL, so "..\0x" would otherwise
 // become ".."), require the conversion to round-trip losslessly, and refuse
 // separators and parent references.
-bool IsSafeProfileName(const std::string& name) {
+[[nodiscard]] bool IsSafeProfileName(const std::string& name) {
   if (name.empty()) {
     return false;
   }
@@ -181,12 +187,13 @@ bool IsSafeProfileName(const std::string& name) {
 // oversized file is treated as unreadable rather than parsed.
 constexpr size_t kMaxLocalStateBytes = 1024 * 1024;
 
-std::optional<base::DictValue> ReadLocalState(
+[[nodiscard]] std::optional<base::DictValue> ReadLocalState(
     const base::FilePath& user_data_dir) {
   std::string contents;
   if (!base::ReadFileToStringWithMaxSize(
           user_data_dir.Append(FILE_PATH_LITERAL("Local State")), &contents,
           kMaxLocalStateBytes)) {
+    DVLOG(1) << "Roamux Edge Local State unavailable or too large";
     return std::nullopt;
   }
   return base::JSONReader::ReadDict(contents, base::JSON_PARSE_RFC);
@@ -221,6 +228,7 @@ bool CandidateUsable(const base::FilePath& dir) {
 base::FilePath ResolveEdgeProfileDir(const base::FilePath& user_data_dir) {
   auto usable = [&user_data_dir](const std::string& name) -> base::FilePath {
     if (!IsSafeProfileName(name)) {
+      DVLOG(1) << "Roamux Edge profile name rejected";
       return base::FilePath();
     }
     const base::FilePath dir =
@@ -281,6 +289,7 @@ std::optional<user_data_importer::SourceProfile> DetectEdgeSourceProfile(
   const base::FilePath profile_dir = ResolveEdgeProfileDir(
       app_data_root.Append(FILE_PATH_LITERAL("Microsoft Edge")));
   if (profile_dir.empty()) {
+    DVLOG(1) << "Roamux no usable Edge profile found";
     return std::nullopt;
   }
   user_data_importer::SourceProfile edge;
@@ -306,12 +315,14 @@ std::vector<user_data_importer::ImporterURLRow> EdgeProfileReader::ReadHistory()
   base::ScopedTempDir temp_dir;
   sql::Database db(kReaderTag);
   if (!OpenCopied(profile_dir_, FILE_PATH_LITERAL("History"), &temp_dir, &db)) {
+    DVLOG(1) << "Roamux Edge history database unavailable";
     return rows;
   }
   sql::Statement s(db.GetUniqueStatement(
       "SELECT url, title, visit_count, typed_count, last_visit_time "
       "FROM urls WHERE hidden = 0 ORDER BY last_visit_time DESC"));
   if (!s.is_valid()) {  // Schema drift (missing table/column): soft-fail.
+    LOG(WARNING) << "Roamux Edge history query preparation failed";
     return rows;
   }
   while (s.Step()) {
@@ -350,15 +361,18 @@ EdgeProfileReader::ReadBookmarks() const {
       profile_dir_.Append(FILE_PATH_LITERAL("Bookmarks"));
   std::string json;
   if (!base::PathExists(source) || !base::ReadFileToString(source, &json)) {
+    DVLOG(1) << "Roamux Edge bookmarks missing or unreadable";
     return entries;
   }
   std::optional<base::Value> parsed =
       base::JSONReader::Read(json, base::JSON_PARSE_RFC);
   if (!parsed || !parsed->is_dict()) {
+    DVLOG(1) << "Roamux Edge bookmarks JSON invalid";
     return entries;
   }
   const base::DictValue* roots = parsed->GetDict().FindDict("roots");
   if (!roots) {
+    DVLOG(1) << "Roamux Edge bookmarks missing roots";
     return entries;
   }
   // bookmark_bar -> in_toolbar; other/synced -> not.
@@ -380,11 +394,13 @@ EdgeProfileReader::ReadSearchEngines() const {
   sql::Database db(kReaderTag);
   if (!OpenCopied(profile_dir_, FILE_PATH_LITERAL("Web Data"), &temp_dir,
                   &db)) {
+    DVLOG(1) << "Roamux Edge search database unavailable";
     return engines;
   }
   sql::Statement s(
       db.GetUniqueStatement("SELECT short_name, keyword, url FROM keywords"));
   if (!s.is_valid()) {
+    LOG(WARNING) << "Roamux Edge search engine query preparation failed";
     return engines;
   }
   while (s.Step()) {
@@ -406,12 +422,14 @@ std::vector<ImporterAutofillFormDataEntry> EdgeProfileReader::ReadAutofill()
   sql::Database db(kReaderTag);
   if (!OpenCopied(profile_dir_, FILE_PATH_LITERAL("Web Data"), &temp_dir,
                   &db)) {
+    DVLOG(1) << "Roamux Edge autofill database unavailable";
     return entries;
   }
   sql::Statement s(db.GetUniqueStatement(
       "SELECT name, value, count, date_created, date_last_used "
       "FROM autofill"));
   if (!s.is_valid()) {
+    LOG(WARNING) << "Roamux Edge autofill query preparation failed";
     return entries;
   }
   while (s.Step()) {

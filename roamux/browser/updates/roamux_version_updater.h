@@ -45,7 +45,8 @@ struct MappedStatus {
 MappedStatus MapSnapshot(const UpdateSnapshot& snapshot);
 
 // Pure classifier over the Sparkle error text (the conformer's message).
-UpdateErrorClass ClassifyUpdateError(const std::string& error_text);
+[[nodiscard]] UpdateErrorClass ClassifyUpdateError(
+    const std::string& error_text);
 
 class RoamuxVersionUpdater : public VersionUpdater {
  public:

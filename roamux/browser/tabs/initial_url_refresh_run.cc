@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/time/default_tick_clock.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -87,6 +88,7 @@ void InitialUrlRefreshRun::Cancel() {
 
 bool InitialUrlRefreshRun::StartItem(size_t index) {
   if (index >= snapshot_.size()) {
+    DVLOG(1) << "Roamux invalid initial URL refresh index";
     return false;
   }
   current_index_ = index;
@@ -100,10 +102,12 @@ bool InitialUrlRefreshRun::StartItem(size_t index) {
   // while the handle is still perfectly valid.
   ::tabs::TabInterface* tab = snapshot_[index].Get();
   if (!tab) {
+    DVLOG(1) << "Roamux initial URL refresh skipped closed tab";
     return false;  // S5: gone.
   }
   content::WebContents* contents = tab->GetContents();
   if (!contents) {
+    DVLOG(1) << "Roamux initial URL refresh missing tab contents";
     return false;
   }
 
@@ -111,14 +115,17 @@ bool InitialUrlRefreshRun::StartItem(size_t index) {
   // another window is not ours to navigate.
   if (browser_->GetTabStripModel()->GetIndexOfWebContents(contents) ==
       TabStripModel::kNoTab) {
+    DVLOG(1) << "Roamux initial URL refresh skipped moved tab";
     return false;
   }
   // S2: never yank audio out from under the user.
   if (contents->IsCurrentlyAudible()) {
+    DVLOG(1) << "Roamux initial URL refresh skipped audible tab";
     return false;
   }
   // §3.3, re-evaluated now rather than at enqueue.
   if (!CanReloadInitialUrlForContents(contents)) {
+    DVLOG(1) << "Roamux tab no longer eligible for initial URL refresh";
     return false;
   }
 
@@ -139,6 +146,7 @@ bool InitialUrlRefreshRun::StartItem(size_t index) {
   if (!handle) {
     settle_gate_.AttemptIssued(0);
     Observe(nullptr);
+    DVLOG(1) << "Roamux initial URL refresh could not start navigation";
     return false;
   }
   pending_handle_ = handle;

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "components/constrained_window/constrained_window_views.h"
@@ -34,15 +35,18 @@ bool CommitEdit(content::WebContents* contents, const std::string& text) {
   base::TrimWhitespaceASCII(text, base::TRIM_ALL, &trimmed);
   if (trimmed.empty() ||
       trimmed.find_first_of(base::kWhitespaceASCII) != std::string::npos) {
+    DVLOG(1) << "Roamux initial URL edit empty or contains whitespace";
     return false;
   }
   const GURL url = url_formatter::FixupURL(trimmed, std::string());
   if (!url.is_valid()) {
+    DVLOG(1) << "Roamux invalid initial URL after fixup";
     return false;
   }
   TabInitialUrlHelper::MaybeCreateForWebContents(contents);
   TabInitialUrlHelper* helper = TabInitialUrlHelper::FromWebContents(contents);
   if (!helper) {
+    DVLOG(1) << "Roamux initial URL helper unavailable for edit";
     return false;
   }
   return helper->SetUserInitialUrl(url);

@@ -30,9 +30,9 @@ void TabVisitForward(BrowserWindowInterface* browser);
 // extra_data — roam-10 patch 0009), else an eviction fallback that opens a
 // fresh tab at `last_known_url` re-stamped with the old uid. Returns true if a
 // tab was (re)opened. Lives in //chrome/browser/ui (needs Browser-layer types).
-bool ReopenClosedTabByUid(BrowserWindowInterface* target,
-                          const std::string& uid,
-                          const std::string& last_known_url);
+[[nodiscard]] bool ReopenClosedTabByUid(BrowserWindowInterface* target,
+                                        const std::string& uid,
+                                        const std::string& last_known_url);
 
 }  // namespace roamux::tab_visit
 

@@ -45,8 +45,8 @@ class RoamuxProxyHandler : public settings::SettingsPageUIHandler,
   // Testing seams — they call the same guarded implementations as the message
   // paths.
   base::DictValue GetStateForTesting();
-  base::DictValue SetForTesting(const base::DictValue& fields);
-  base::DictValue ResetForTesting();
+  [[nodiscard]] base::DictValue SetForTesting(const base::DictValue& fields);
+  [[nodiscard]] base::DictValue ResetForTesting();
   // roam-324: drives a diagnostics run without a page. `done` receives exactly
   // what the page would have been resolved with.
   void RunDiagnosticsForTesting(int run_id,
@@ -79,8 +79,8 @@ class RoamuxProxyHandler : public settings::SettingsPageUIHandler,
   // controls routing.
   base::DictValue BuildState();
   // Returns an empty dict on success, else {field, reason}.
-  base::DictValue Commit(const base::DictValue& fields);
-  base::DictValue ResetToSystem();
+  [[nodiscard]] base::DictValue Commit(const base::DictValue& fields);
+  [[nodiscard]] base::DictValue ResetToSystem();
   void OnProxyPrefsChanged();
 
   // policy::PolicyService::ProviderUpdateObserver:
