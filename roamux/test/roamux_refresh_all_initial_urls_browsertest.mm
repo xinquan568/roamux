@@ -703,7 +703,7 @@ IN_PROC_BROWSER_TEST_F(RoamuxRefreshAllInitialUrlsTest,
   const tabs::Chord ours{
       .cmd = true, .shift = false, .ctrl = true, .opt = true, .keycode = 0x0F};
   for (const tabs::Chord& reserved :
-       tabs::EnumerateReservedChords(/*exclude_command_id=*/33013)) {
+       tabs::EnumerateReservedChords(IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS)) {
     EXPECT_FALSE(ours == reserved)
         << "Ctrl+Opt+Cmd+R is claimed by a reserved browser chord";
   }

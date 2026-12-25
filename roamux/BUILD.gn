@@ -104,6 +104,7 @@ test("roamux_unittests") {
     "//base/test:run_all_unittests",  # provides main() + base::TestSuite (inits
                                       # FeatureList, AtExitManager)
     "//base/test:test_support",
+    "//chrome/app:command_ids",
     "//chrome/common:constants",
     "//components/prefs:test_support",
     "//components/proxy_config",
@@ -163,7 +164,6 @@ test("roamux_browser_unittests") {
     # predicate suite needs this edge in every configuration — not only under
     # roamux_enable_sparkle.
     "//chrome/browser/ui:browser_command_controller_impl",
-    "//chrome/browser/ui/webui/help",
 
     # roam-282: direct declarations for the headers the two importer tests include (gn check).
     # test_support_unit already pulls //chrome/test:test_support and, through it, //chrome/utility.
@@ -211,9 +211,6 @@ test("roamux_browser_unittests") {
   if (roamux_enable_sparkle) {
     configs += [ "//roamux/app:sparkle_test_rpath" ]
 
-    # roam-160: the native-row VersionUpdater adapter + its suite. The adapter
-    # is compiled into //chrome/browser/ui/webui/help (patch 0040), which is a
-    # source_set linked above; only the test files belong in sources here.
     sources += [
       "test/roamux_version_updater_unittest.cc",
 
@@ -221,13 +218,14 @@ test("roamux_browser_unittests") {
       # isolated from a live SPUUpdater (owner-for-testing).
       "test/roamux_sparkle_owner_unittest.mm",
     ]
-    deps += [ "//roamux/browser/updates:update_service" ]
+    deps += [
+      "//roamux/browser/updates:update_service",
+      "//roamux/browser/updates:version_updater",
+    ]
 
     # roam-287: the owner test imports <Sparkle/Sparkle.h>; the framework
     # search path is update_service's PRIVATE config, not inherited.
     configs += [ "//roamux/app:sparkle_link" ]
-
-    # //chrome/browser/ui is now an unconditional dep above (roam-268).
   }
 }
 
@@ -296,6 +294,7 @@ test("roamux_browsertests") {
     "//base",
     "//base/test:test_support",
     "//chrome:packed_resources",
+    "//chrome/app:command_ids",
     "//chrome/browser",
     "//chrome/browser:renderer_preferences_util",
 

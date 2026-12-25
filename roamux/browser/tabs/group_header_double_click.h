@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // roam-322: double-click a tab group header to collapse or expand ALL groups.
-// Pure core (no //chrome deps; lives in the //roamux/browser/tabs source set):
-// the per-header gesture state, the target rule, and the bulk pass. The two
+// This file handles per-header gesture state, the target rule, and the bulk
+// pass without depending on the browser layer. The two
 // upstream header views (horizontal TabGroupHeader, vertical
 // VerticalTabGroupHeaderView — patch 0075) feed it events and supply two
 // callbacks that re-resolve the model and controller through weak pointers on
@@ -72,10 +72,9 @@ PassResult RunDoubleClickAll(
     base::FunctionRef<std::optional<Snapshot>()> snapshot,
     base::FunctionRef<bool(const tab_groups::TabGroupId&)> toggle);
 
-// The window's groups read from a TabStripModel-shaped object (header-only, so
-// this pure target keeps no //chrome dependency; the upstream call sites
-// instantiate it with TabStripModel, the unit test with a fake). nullopt when
-// there is no model, no group model, or the window is closing.
+// The template lets callers pass TabStripModel and tests pass a fake.
+// Returns nullopt when there is no model, no group model, or the window
+// is closing.
 template <typename TabStripModelT>
 [[nodiscard]] std::optional<Snapshot> SnapshotFromModel(
     const TabStripModelT* model) {

@@ -18,9 +18,8 @@ struct NewTabPlacement {
 };
 
 // roam-277: the PURE placement table for the explicit new-tab routes. Takes
-// primitives only (no TabStripModel*, no //chrome) so it stays inside the
-// no-//chrome contract of //roamux/browser/tabs and is unit-tested in
-// roamux_unittests.
+// primitives only so roamux_unittests can exercise it without TabStripModel
+// or a dependency on //chrome/browser.
 //
 //   kEndOfStrip        -> {-1, nullopt}
 //   kEndOfActiveGroup  -> {-1, active_group}

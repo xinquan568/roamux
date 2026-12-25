@@ -2,6 +2,7 @@
 #include "roamux/browser/tabs/shortcut_registry.h"
 
 #include "base/logging.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "roamux/common/roamux_features.h"
@@ -11,16 +12,6 @@ namespace roamux::tabs {
 
 namespace {
 
-// Keep in sync with chrome/app/chrome_command_ids.h (patch 0010; 34059 was
-// claimed upstream by IDC_VERTICAL_TABS_SEND_FEEDBACK in M159).
-constexpr int kIdcReloadInitialUrl = 34068;
-// Keep in sync with chrome/app/chrome_command_ids.h (roam-25 patch 0017).
-constexpr int kIdcTabVisitBack = 33010;
-constexpr int kIdcTabVisitForward = 33011;
-// Keep in sync with chrome/app/chrome_command_ids.h (roam-214 patch 0053).
-constexpr int kIdcToggleTabStrip = 33012;
-// Keep in sync with chrome/app/chrome_command_ids.h (roam-269 patch 0065).
-constexpr int kIdcRefreshAllInitialUrls = 33013;
 // kVK_ANSI_R.
 constexpr int kVkAnsiR = 0x0F;
 // kVK_ANSI_LeftBracket / kVK_ANSI_RightBracket.
@@ -30,7 +21,7 @@ constexpr int kVkAnsiRightBracket = 0x1E;
 constexpr int kVkAnsiT = 0x11;
 
 constexpr RoamuxShortcut kShortcuts[] = {
-    {kIdcReloadInitialUrl,
+    {IDC_RELOAD_INITIAL_URL,
      "reload_initial_url",
      "Reload initial URL",
      &features::kInitialUrl,
@@ -40,7 +31,7 @@ constexpr RoamuxShortcut kShortcuts[] = {
       .opt = false,
       .keycode = kVkAnsiR}},
     // roam-25 (I-4.5): E4 tab visit-order navigation. Ctrl+Cmd+[ / Ctrl+Cmd+].
-    {kIdcTabVisitBack,
+    {IDC_TAB_VISIT_BACK,
      "tab_visit_back",
      "Tab visit back",
      &features::kTabVisitNav,
@@ -49,7 +40,7 @@ constexpr RoamuxShortcut kShortcuts[] = {
       .ctrl = true,
       .opt = false,
       .keycode = kVkAnsiLeftBracket}},
-    {kIdcTabVisitForward,
+    {IDC_TAB_VISIT_FORWARD,
      "tab_visit_forward",
      "Tab visit forward",
      &features::kTabVisitNav,
@@ -59,7 +50,7 @@ constexpr RoamuxShortcut kShortcuts[] = {
       .opt = false,
       .keycode = kVkAnsiRightBracket}},
     // roam-214: pin/peek toggle for the vertical tab strip. Ctrl+Cmd+T.
-    {kIdcToggleTabStrip,
+    {IDC_ROAMUX_TOGGLE_TAB_STRIP,
      "toggle_tab_strip",
      "Toggle tab strip",
      &features::kTabStripToggleShortcut,
@@ -71,7 +62,7 @@ constexpr RoamuxShortcut kShortcuts[] = {
     // roam-269: refresh every tab in the window to its initial URL.
     // Ctrl+Opt+Cmd+R. The `opt` modifier is what keeps this clear of the
     // Ctrl+Cmd+R reload-initial-URL row above (Chord equality compares opt).
-    {kIdcRefreshAllInitialUrls,
+    {IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS,
      "refresh_all_initial_urls",
      "Refresh all initial URLs",
      &features::kRefreshAllInitialUrls,

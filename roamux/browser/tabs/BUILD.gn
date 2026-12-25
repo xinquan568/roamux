@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Additive //roamux/browser/tabs — E2 durable-tab-uid substrate (roam-10). The pure registry lives
-# here (no //chrome deps); the chrome-facing helper/factory files in this directory are compiled
-# INTO the upstream tab target via patch 0009's `sources +=` (they need Profile/SessionService),
-# keeping GN acyclic — the roam-8 precedent family.
+
+# The shortcut registry needs only Chrome command IDs. Patch 0009 compiles
+# helpers that need Profile or SessionService into the upstream tab target
+# so this target stays independent of //chrome/browser.
 
 source_set("tabs") {
   public_deps = [ "//components/tabs:enum" ]
@@ -24,6 +24,7 @@ source_set("tabs") {
   ]
   deps = [
     "//base",
+    "//chrome/app:command_ids",
     "//components/keyed_service/core",
     "//components/prefs",
     "//components/sessions",

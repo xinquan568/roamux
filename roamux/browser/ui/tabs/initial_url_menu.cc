@@ -111,13 +111,8 @@ class InitialUrlMenuModel : public ui::SimpleMenuModel,
     if (!browser) {
       return false;
     }
-    // TWO DIFFERENT ID SPACES, and conflating them silently yields no
-    // accelerator at all: this menu's ids are the roamux submenu range
-    // (2110-2113), while a registry row carries the CHROME command id
-    // (IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS = 33013, roam-269 patch 0065).
-    // Matching the row on kRefreshAllInitialUrlsCommandId finds nothing, and
-    // the item renders with no shortcut — which is the one outcome this issue
-    // exists to prevent.
+    // Look up the Chrome command ID here. The submenu's local
+    // kRefreshAllInitialUrlsCommandId has no shortcut registry entry.
     const RoamuxShortcut* row = nullptr;
     for (const RoamuxShortcut& entry : AllShortcuts()) {
       if (entry.command_id == IDC_ROAMUX_REFRESH_ALL_INITIAL_URLS) {
