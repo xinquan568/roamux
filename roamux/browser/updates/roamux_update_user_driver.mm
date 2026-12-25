@@ -111,6 +111,10 @@
   roamux::updates::UpdateEvent e;
   e.type = roamux::updates::UpdateEventType::kError;
   e.error = base::SysNSStringToUTF8(error.localizedDescription);
+  e.error_domain = base::SysNSStringToUTF8(error.domain);
+  e.error_code = error.code;
+  DVLOG(1) << "Sparkle update failed: " << e.error_domain << " "
+           << e.error_code;
   _cb.Run(e);
   acknowledgement();
 }

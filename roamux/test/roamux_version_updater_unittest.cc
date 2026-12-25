@@ -151,6 +151,86 @@ TEST(MapSnapshotTest, IdleAfterConstructionDoesNotEmit) {
 
 // --- the error-copy table ---
 
+TEST(ClassifyUpdateErrorTest, SparkleCodesIgnoreLocalizedDescription) {
+  struct Case {
+    int64_t code;
+    UpdateErrorClass expected;
+  };
+  constexpr Case cases[] = {
+      {1, UpdateErrorClass::kUpdaterUnavailable},
+      {4, UpdateErrorClass::kUpdaterUnavailable},
+      {7, UpdateErrorClass::kUpdaterUnavailable},
+      {1000, UpdateErrorClass::kCheckFailed},
+      {1001, UpdateErrorClass::kUpdaterUnavailable},
+      {1002, UpdateErrorClass::kCheckFailed},
+      {1003, UpdateErrorClass::kUpdaterUnavailable},
+      {1004, UpdateErrorClass::kCheckFailed},
+      {1005, UpdateErrorClass::kUpdaterUnavailable},
+      {1006, UpdateErrorClass::kCheckFailed},
+      {1007, UpdateErrorClass::kCheckFailed},
+      {2000, UpdateErrorClass::kDownloadFailed},
+      {2001, UpdateErrorClass::kDownloadFailed},
+      {3000, UpdateErrorClass::kInstallFailed},
+      {3001, UpdateErrorClass::kSignatureFailed},
+      {3002, UpdateErrorClass::kSignatureFailed},
+      {4000, UpdateErrorClass::kInstallFailed},
+      {4001, UpdateErrorClass::kInstallFailed},
+      {4005, UpdateErrorClass::kInstallFailed},
+      {4012, UpdateErrorClass::kInstallFailed},
+      {5000, UpdateErrorClass::kUpdaterUnavailable},
+      {9999, UpdateErrorClass::kCheckFailed},
+  };
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.code);
+    for (const char* detail :
+         {"更新失败", "", "signature invalid", "download", "install failed"}) {
+      SCOPED_TRACE(detail);
+      EXPECT_EQ(test.expected,
+                ClassifyUpdateError(detail, "SUSparkleErrorDomain", test.code));
+    }
+  }
+}
+
+TEST(ClassifyUpdateErrorTest, UrlErrorsDistinguishNetworkFromDownload) {
+  for (int code : {-1001, -1005, -1009, -1202}) {
+    EXPECT_EQ(UpdateErrorClass::kCheckFailed,
+              ClassifyUpdateError("signature", "NSURLErrorDomain", code));
+  }
+  for (int code : {-3000, -3003, -3006, -3007}) {
+    EXPECT_EQ(UpdateErrorClass::kDownloadFailed,
+              ClassifyUpdateError("書き込み失敗", "NSURLErrorDomain", code));
+  }
+}
+
+TEST(ClassifyUpdateErrorTest, UnknownDomainUsesNeitherSparkleCodeNorText) {
+  EXPECT_EQ(UpdateErrorClass::kCheckFailed,
+            ClassifyUpdateError("signature", "OtherDomain", 3001));
+}
+
+TEST(MapSnapshotTest, StructuredVerificationFailurePreservesCopyAndDetail) {
+  UpdateSnapshot s = Snap(UpdateStatus::kError);
+  s.error_domain = "SUSparkleErrorDomain";
+  s.error_code = 3001;
+  const MappedStatus empty = MapSnapshot(s);
+  EXPECT_EQ(VersionUpdater::FAILED, empty.status);
+  EXPECT_FALSE(empty.offer_retry);
+  EXPECT_EQ(u"The update couldn't be verified and wasn't installed.",
+            empty.message);
+
+  s.error_code = 3002;
+  s.error = "下載失敗";
+  const MappedStatus localized = MapSnapshot(s);
+  EXPECT_FALSE(localized.offer_retry);
+  EXPECT_EQ(empty.message + u"\n下載失敗", localized.message);
+
+  s.error = std::string(kUpdaterUnavailableErrorPrefix) + "startup failed";
+  const MappedStatus start = MapSnapshot(s);
+  EXPECT_FALSE(start.offer_retry);
+  EXPECT_TRUE(
+      start.message.starts_with(u"Updates aren't available in this build."));
+}
+
+// Legacy, text-only fixtures have no NSError identity.
 TEST(ClassifyUpdateErrorTest, AppcastErrorsAreCheckFailures) {
   EXPECT_EQ(UpdateErrorClass::kCheckFailed,
             ClassifyUpdateError("the appcast could not be loaded"

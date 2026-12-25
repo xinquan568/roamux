@@ -60,7 +60,7 @@ class SparkleOwner {
   friend struct SparkleOwnerDeleter;
   friend std::unique_ptr<SparkleOwner, SparkleOwnerDeleter>
   CreateSparkleOwnerForTesting(const InjectedSparkleStart& start);
-  friend const std::optional<std::string>& SparkleOwnerStartErrorForTesting(
+  friend std::optional<std::string> SparkleOwnerStartErrorForTesting(
       const SparkleOwner* owner);
   friend bool AutomaticChecksEnabledForTesting(const SparkleOwner* owner);
   friend base::CallbackListSubscription AddSparkleOwnerEventSinkForTesting(
@@ -85,7 +85,7 @@ class SparkleOwner {
   RoamuxUpdateUserDriver* driver_ = nil;
   SPUUpdater* updater_ = nil;
   // roam-287/H10: set iff -startUpdater: failed; retained for the process.
-  std::optional<std::string> start_error_;
+  std::optional<UpdateEvent> start_error_;
   bool automatic_checks_enabled_ = false;
 };
 
@@ -145,16 +145,19 @@ void SparkleOwner::HandleStartResult(bool started, NSError* error) {
   // signal (bad SUFeedURL, missing/invalid SUPublicEDKey, no bundle id…). The
   // updater is dead for the life of the process: record it, log it once, and
   // never pretend to schedule checks on it.
-  const std::string domain =
-      error ? base::SysNSStringToUTF8(error.domain) : "unknown";
+  UpdateEvent& failure = start_error_.emplace(UpdateEventType::kError);
+  if (error) {
+    failure.error_domain = base::SysNSStringToUTF8(error.domain);
+    failure.error_code = error.code;
+  }
   const std::string description =
       error ? base::SysNSStringToUTF8(error.localizedDescription)
             : "no error object";
-  start_error_ =
-      base::StrCat({kUpdaterUnavailableErrorPrefix, "[", domain, " ",
-                    base::NumberToString(error ? error.code : 0), "] ",
-                    description});
-  LOG(ERROR) << "Sparkle updater failed to start: " << *start_error_;
+  failure.error = base::StrCat({kUpdaterUnavailableErrorPrefix, "[",
+                                error ? failure.error_domain : "unknown", " ",
+                                base::NumberToString(failure.error_code), "] ",
+                                description});
+  LOG(ERROR) << "Sparkle updater failed to start: " << failure.error;
 }
 
 // static
@@ -167,10 +170,7 @@ SparkleOwner* SparkleOwner::GetOrCreate() {
 base::CallbackListSubscription SparkleOwner::AddEventSink(EventCallback cb) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (start_error_) {
-    UpdateEvent e;
-    e.type = UpdateEventType::kError;
-    e.error = *start_error_;
-    cb.Run(e);
+    cb.Run(*start_error_);
   }
   if (std::optional<UpdateEvent> pending = [driver_ pendingFoundEvent]) {
     cb.Run(*pending);
@@ -211,9 +211,12 @@ std::unique_ptr<SparkleOwner, SparkleOwnerDeleter> CreateSparkleOwnerForTesting(
       new SparkleOwner(start));
 }
 
-const std::optional<std::string>& SparkleOwnerStartErrorForTesting(
+std::optional<std::string> SparkleOwnerStartErrorForTesting(
     const SparkleOwner* owner) {
-  return owner->start_error_;
+  if (!owner->start_error_) {
+    return std::nullopt;
+  }
+  return owner->start_error_->error;
 }
 
 bool AutomaticChecksEnabledForTesting(const SparkleOwner* owner) {

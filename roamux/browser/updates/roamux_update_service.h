@@ -60,7 +60,7 @@ struct InjectedSparkleStart {
 };
 std::unique_ptr<SparkleOwner, SparkleOwnerDeleter> CreateSparkleOwnerForTesting(
     const InjectedSparkleStart& start);
-const std::optional<std::string>& SparkleOwnerStartErrorForTesting(
+std::optional<std::string> SparkleOwnerStartErrorForTesting(
     const SparkleOwner* owner);
 bool AutomaticChecksEnabledForTesting(const SparkleOwner* owner);
 base::CallbackListSubscription AddSparkleOwnerEventSinkForTesting(

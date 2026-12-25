@@ -79,7 +79,8 @@ MappedStatus MapSnapshot(const UpdateSnapshot& snapshot) {
       // Every failure collapses to FAILED — the about-page icon map renders
       // cr:error only for FAILED; the variant rides the message.
       mapped.status = VersionUpdater::FAILED;
-      const UpdateErrorClass error_class = ClassifyUpdateError(snapshot.error);
+      const UpdateErrorClass error_class = ClassifyUpdateError(
+          snapshot.error, snapshot.error_domain, snapshot.error_code);
       // No retry for a signature failure (security-relevant) nor for a dead
       // updater (roam-287: retrying cannot succeed). The page mirrors this by
       // hiding Try again for those two registered copies.
@@ -97,11 +98,54 @@ MappedStatus MapSnapshot(const UpdateSnapshot& snapshot) {
   }
 }
 
-UpdateErrorClass ClassifyUpdateError(const std::string& error_text) {
-  // roam-287: the owner's tag wins over every text heuristic below.
-  if (base::StartsWith(error_text, kUpdaterUnavailableErrorPrefix)) {
+UpdateErrorClass ClassifyUpdateError(std::string_view error_text,
+                                     std::string_view error_domain,
+                                     int64_t error_code) {
+  // A failed start disables the updater regardless of the underlying error.
+  if (error_text.starts_with(kUpdaterUnavailableErrorPrefix)) {
     return UpdateErrorClass::kUpdaterUnavailable;
   }
+
+  // This adapter is pure C++. Mirror SUError in Sparkle 2.9.4's SUErrors.h
+  // without importing Foundation or linking the framework into this target.
+  if (error_domain == "SUSparkleErrorDomain") {
+    // SUNoUpdateError normally takes the driver's kUpToDate path. If it
+    // reaches the failure callback, don't suggest retrying the same check.
+    if ((error_code >= 1 && error_code <= 7) ||  // Configuration errors.
+        error_code == 1001 ||                    // SUNoUpdateError
+        error_code == 1003 ||                    // SURunningFromDiskImageError
+        error_code == 1005 ||                    // SURunningTranslocated
+        error_code == 5000) {                    // SUIncorrectAPIUsageError
+      return UpdateErrorClass::kUpdaterUnavailable;
+    }
+    // SUTemporaryDirectoryError and SUDownloadError.
+    if (error_code == 2000 || error_code == 2001) {
+      return UpdateErrorClass::kDownloadFailed;
+    }
+    // SUSignatureError and SUValidationError.
+    if (error_code == 3001 || error_code == 3002) {
+      return UpdateErrorClass::kSignatureFailed;
+    }
+    if (error_code == 3000 ||  // SUUnarchivingError
+        (error_code >= 4000 && error_code <= 4012)) {
+      return UpdateErrorClass::kInstallFailed;
+    }
+    // Remaining appcast errors and unknown codes.
+    return UpdateErrorClass::kCheckFailed;
+  }
+  if (error_domain == "NSURLErrorDomain") {
+    // NSURLError.h reserves -3000 through -3007 for download file I/O and
+    // decoding. General network errors can occur while fetching the feed.
+    return error_code >= -3007 && error_code <= -3000
+               ? UpdateErrorClass::kDownloadFailed
+               : UpdateErrorClass::kCheckFailed;
+  }
+  if (!error_domain.empty()) {
+    return UpdateErrorClass::kCheckFailed;
+  }
+
+  // Legacy synthetic events have no NSError domain. Never guess from
+  // localized prose when a domain was supplied, even for unknown codes.
   const std::string lower = base::ToLowerASCII(error_text);
   // Signature first: security-relevant and its Sparkle text mentions
   // validation, which must not fall through to friendlier classes.
