@@ -77,18 +77,64 @@ index 59d2b00..9644215 100644
  
 diff --git a/chrome/browser/resources/settings/system_page/roamux_proxy_section.html b/chrome/browser/resources/settings/system_page/roamux_proxy_section.html
 new file mode 100644
-index 0000000..e424848
+index 0000000..d3134b0
 --- /dev/null
 +++ b/chrome/browser/resources/settings/system_page/roamux_proxy_section.html
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,215 @@
 +<!-- SPDX-License-Identifier: Apache-2.0 -->
 +<!-- Roamux (roam-323): the per-profile proxy section. Thin by design: it renders the state the
 +     browser reports and submits raw fields, because every validation and precedence rule is
 +     C++-side (//roamux/browser/proxy + RoamuxProxyHandler). The mode-specific rows are always
 +     stamped and hidden, so every control exists to be populated from the saved configuration. -->
-+<style include="cr-shared-style settings-shared">
-+  .field {
-+    margin-bottom: 8px;
++<style include="cr-shared-style settings-shared md-select">
++  :host {
++    display: block;
++  }
++  #roamuxProxyMode {
++    margin-inline-start: 12px;
++    max-width: 55%;
++    width: auto;
++  }
++  .fields {
++    align-items: stretch;
++    flex-direction: column;
++    gap: 8px;
++  }
++  .endpoint {
++    align-items: flex-start;
++    display: flex;
++    gap: 12px;
++  }
++  #roamuxProxyScheme,
++  #roamuxProxyPort {
++    width: 110px;
++  }
++  #roamuxProxyHost {
++    flex: 1;
++    min-width: 0;
++  }
++  .cr-form-field-label {
++    font-size: 11px;
++    line-height: 16px;
++  }
++  cr-input:not([invalid]) {
++    --cr-input-error-display: none;
++  }
++  .actions {
++    align-items: center;
++    display: flex;
++    gap: 8px;
++  }
++  #roamuxProxyAuthNote {
++    min-height: 0;
++    padding-bottom: var(--cr-section-vertical-padding);
++  }
++  #roamuxProxyDiagOutput {
++    overflow-wrap: anywhere;
++    padding-top: 8px;
++  }
++  #roamuxProxyDiagUrl {
++    margin-block: 8px;
 +  }
 +  .error {
 +    color: var(--cr-error-color, red);
@@ -96,16 +142,14 @@ index 0000000..e424848
 +</style>
 +<div class="cr-row first">
 +  <div class="flex cr-padded-text">
-+    <div>$i18n{roamuxProxySectionTitle}</div>
++    <label for="roamuxProxyMode">$i18n{roamuxProxySectionTitle}</label>
 +    <div class="secondary" id="roamuxProxyOwner">[[ownerLabel_(state_)]]</div>
 +    <div class="secondary" id="roamuxProxyOverrideRules"
 +        hidden$="[[!state_.overrideRulesConfigured]]">
 +      [[overrideRulesLabel_(state_)]]
 +    </div>
 +  </div>
-+</div>
-+<div class="cr-row continuation">
-+  <select id="roamuxProxyMode" class="md-select field"
++  <select id="roamuxProxyMode" class="md-select"
 +      on-change="onModeChange_" disabled$="[[!state_.canEdit]]">
 +    <option value="system">$i18n{roamuxProxyModeSystem}</option>
 +    <option value="direct">$i18n{roamuxProxyModeDirect}</option>
@@ -113,25 +157,39 @@ index 0000000..e424848
 +    <option value="pac">$i18n{roamuxProxyModePac}</option>
 +  </select>
 +</div>
-+<div class="cr-row continuation" id="roamuxProxyManualFields"
++<cr-link-row id="roamuxProxyOpenSystem" external
++    label="$i18n{roamuxProxyOpenSystem}" button-aria-description=""
++    hidden$="[[!isSystem_(mode_)]]" on-click="onOpenSystemClick_">
++</cr-link-row>
++<div class="cr-row continuation fields" id="roamuxProxyManualFields"
 +    hidden$="[[!isManual_(mode_)]]">
-+  <select id="roamuxProxyScheme" class="md-select field"
-+      disabled$="[[!state_.canEdit]]">
-+    <option value="http">http</option>
-+    <option value="https">https</option>
-+    <option value="socks5">socks5</option>
-+  </select>
-+  <cr-input id="roamuxProxyHost" class="field" label="$i18n{roamuxProxyHost}"
-+      value="[[form_.host]]" disabled$="[[!state_.canEdit]]"
-+      invalid="[[fieldInvalid_('host', errorField_)]]"
-+      error-message="[[fieldError_('host', errorField_, errorReason_)]]">
-+  </cr-input>
-+  <cr-input id="roamuxProxyPort" class="field" label="$i18n{roamuxProxyPort}"
-+      value="[[form_.port]]" disabled$="[[!state_.canEdit]]"
-+      invalid="[[fieldInvalid_('port', errorField_)]]"
-+      error-message="[[fieldError_('port', errorField_, errorReason_)]]">
-+  </cr-input>
-+  <cr-input id="roamuxProxyBypass" class="field"
++  <div class="endpoint">
++    <div>
++      <label class="cr-form-field-label" for="roamuxProxyScheme">
++        $i18n{roamuxProxyScheme}
++      </label>
++      <select id="roamuxProxyScheme" class="md-select"
++          on-change="onEdit_" disabled$="[[!state_.canEdit]]">
++        <option value="http">http</option>
++        <option value="https">https</option>
++        <option value="socks5">socks5</option>
++      </select>
++    </div>
++    <cr-input id="roamuxProxyHost" label="$i18n{roamuxProxyHost}"
++        placeholder="127.0.0.1" on-input="onEdit_"
++        value="[[form_.host]]" disabled$="[[!state_.canEdit]]"
++        invalid="[[fieldInvalid_('host', errorField_)]]"
++        error-message="[[fieldError_('host', errorField_, errorReason_)]]">
++    </cr-input>
++    <cr-input id="roamuxProxyPort" label="$i18n{roamuxProxyPort}"
++        placeholder="7890" inputmode="numeric" on-input="onEdit_"
++        value="[[form_.port]]" disabled$="[[!state_.canEdit]]"
++        invalid="[[fieldInvalid_('port', errorField_)]]"
++        error-message="[[fieldError_('port', errorField_, errorReason_)]]">
++    </cr-input>
++  </div>
++  <cr-input id="roamuxProxyBypass"
++      placeholder="localhost, 127.0.0.1, *.local" on-input="onEdit_"
 +      label="$i18n{roamuxProxyBypass}" value="[[form_.bypassList]]"
 +      disabled$="[[!state_.canEdit]]"
 +      invalid="[[fieldInvalid_('bypass', errorField_)]]"
@@ -140,94 +198,110 @@ index 0000000..e424848
 +  <div class="secondary">$i18n{roamuxProxySocks5NoAuth}</div>
 +  <div class="secondary">$i18n{roamuxProxyHopSecurity}</div>
 +</div>
-+<div class="cr-row continuation" id="roamuxProxyPacFields"
++<div class="cr-row continuation fields" id="roamuxProxyPacFields"
 +    hidden$="[[!isPac_(mode_)]]">
-+  <cr-input id="roamuxProxyPacUrl" class="field"
++  <cr-input id="roamuxProxyPacUrl"
++      placeholder="https://example.com/proxy.pac" on-input="onEdit_"
 +      label="$i18n{roamuxProxyPacUrl}" value="[[form_.pacUrl]]"
 +      disabled$="[[!state_.canEdit]]"
 +      invalid="[[fieldInvalid_('pac_url', errorField_)]]"
 +      error-message="[[fieldError_('pac_url', errorField_, errorReason_)]]">
 +  </cr-input>
 +  <cr-checkbox id="roamuxProxyPacMandatory" checked="[[form_.pacMandatory]]"
-+      disabled$="[[!state_.canEdit]]">
++      disabled="[[!state_.canEdit]]" on-change="onEdit_">
 +    $i18n{roamuxProxyPacMandatory}
 +  </cr-checkbox>
 +  <div class="secondary">$i18n{roamuxProxyPacDirectFetch}</div>
 +</div>
-+<div class="cr-row continuation">
-+  <cr-button id="roamuxProxyApply" on-click="onApplyClick_"
-+      disabled$="[[!state_.canEdit]]">
++<div class="cr-row continuation actions" id="roamuxProxyActions"
++    hidden$="[[!showActions_(mode_, dirty_, state_)]]">
++  <cr-button id="roamuxProxyApply" class="action-button"
++      on-click="onApplyClick_" disabled="[[!canApply_(state_, dirty_)]]">
 +    $i18n{roamuxProxyApply}
 +  </cr-button>
 +  <cr-button id="roamuxProxyReset" on-click="onResetClick_"
 +      disabled$="[[!state_.canReset]]">
 +    $i18n{roamuxProxyReset}
 +  </cr-button>
++  <span class="secondary" id="roamuxProxySaved" role="status"
++      hidden$="[[!saved_]]">$i18n{roamuxProxySaved}</span>
 +</div>
 +<div class="cr-row continuation error" id="roamuxProxyError"
 +    hidden$="[[!generalError_(errorField_, errorReason_)]]">
 +  [[generalError_(errorField_, errorReason_)]]
 +</div>
-+<div class="cr-row continuation secondary">$i18n{roamuxProxyAuthNote}</div>
-+<div class="cr-row continuation">
-+  <div class="flex cr-padded-text">
-+    <cr-checkbox id="roamuxProxyWebRtc" checked="[[webRtc_.enabled]]"
-+        disabled="[[!webRtc_.canEdit]]" on-change="onWebRtcChange_"
-+        aria-description="$i18n{roamuxProxyWebRtcDescription}">
-+      $i18n{roamuxProxyWebRtc}
-+    </cr-checkbox>
-+    <div class="secondary">$i18n{roamuxProxyWebRtcDescription}</div>
-+    <div class="secondary" id="roamuxProxyWebRtcOwner" aria-live="polite">
-+      [[webRtcOwnerLabel_(webRtc_.owner)]]
++<div class="cr-row continuation secondary" id="roamuxProxyAuthNote"
++    hidden$="[[!showAuthNote_(mode_)]]">$i18n{roamuxProxyAuthNote}</div>
++<cr-expand-button id="roamuxProxyAdvancedToggle" class="cr-row"
++    expanded="{{advancedExpanded_}}">
++  $i18n{roamuxProxyAdvanced}
++</cr-expand-button>
++<cr-collapse id="roamuxProxyAdvanced" opened="[[advancedExpanded_]]">
++  <div class="cr-row continuation">
++    <div class="flex cr-padded-text">
++      <cr-checkbox id="roamuxProxyWebRtc" checked="[[webRtc_.enabled]]"
++          disabled="[[!webRtc_.canEdit]]" on-change="onWebRtcChange_"
++          aria-description="$i18n{roamuxProxyWebRtcDescription}">
++        $i18n{roamuxProxyWebRtc}
++      </cr-checkbox>
++      <div class="secondary">$i18n{roamuxProxyWebRtcDescription}</div>
++      <div class="secondary" id="roamuxProxyWebRtcOwner" aria-live="polite">
++        [[webRtcOwnerLabel_(webRtc_.owner)]]
++      </div>
 +    </div>
 +  </div>
-+</div>
-+<!-- Roamux (roam-324): diagnostics. TWO readouts, never merged into one verdict, and never a claim
-+     about observed egress: "resolved proxy list" is what this profile's configuration selects for a
-+     URL, "test request result" is what one real request through it did. Nothing is fetched when the
-+     page opens — only when Run is pressed. -->
-+<div class="cr-row continuation" id="roamuxProxyDiagnostics">
-+  <div class="flex cr-padded-text">
-+    <div>$i18n{roamuxProxyDiagSection}</div>
-+    <cr-input id="roamuxProxyDiagUrl" class="field"
-+        label="$i18n{roamuxProxyDiagUrlLabel}"
-+        placeholder="$i18n{roamuxProxyDiagUrlPlaceholder}"
-+        value="[[diagUrl_]]" on-input="onDiagUrlInput_"
-+        invalid="[[diagUrlInvalid_]]"
-+        error-message="$i18n{roamuxProxyDiagReasonInvalidUrl}">
-+    </cr-input>
-+    <cr-button id="roamuxProxyDiagRun" on-click="onDiagRunClick_"
-+        disabled$="[[!diagCanRun_]]">
-+      $i18n{roamuxProxyDiagRun}
-+    </cr-button>
-+    <cr-button id="roamuxProxyDiagStop" on-click="onDiagStopClick_"
-+        disabled$="[[!diagRunning_]]">
-+      $i18n{roamuxProxyDiagStop}
-+    </cr-button>
-+    <div class="secondary" id="roamuxProxyDiagStale"
-+        hidden$="[[!diagObsolete_]]">
-+      $i18n{roamuxProxyDiagObsolete}
-+    </div>
-+    <div>$i18n{roamuxProxyDiagLookupLabel}</div>
-+    <div class="secondary" id="roamuxProxyDiagLookupText">
-+      [[readoutText_(diagLookup_, diagRunning_)]]
-+    </div>
-+    <div>$i18n{roamuxProxyDiagRequestLabel}</div>
-+    <div class="secondary" id="roamuxProxyDiagRequestText">
-+      [[readoutText_(diagRequest_, diagRunning_)]]
-+    </div>
-+    <div class="secondary" id="roamuxProxyDiagFreshness"
-+        hidden$="[[!diagFreshnessShown_]]">
-+      $i18n{roamuxProxyDiagFreshUnknown}
++  <!-- Roamux (roam-324): diagnostics. TWO readouts, never merged into one verdict, and never a claim
++       about observed egress: "resolved proxy list" is what this profile's configuration selects for a
++       URL, "test request result" is what one real request through it did. Nothing is fetched when the
++       page opens — only when Run is pressed. -->
++  <div class="cr-row continuation" id="roamuxProxyDiagnostics">
++    <div class="flex cr-padded-text">
++      <div>$i18n{roamuxProxyDiagSection}</div>
++      <cr-input id="roamuxProxyDiagUrl"
++          label="$i18n{roamuxProxyDiagUrlLabel}"
++          placeholder="$i18n{roamuxProxyDiagUrlPlaceholder}"
++          value="[[diagUrl_]]" on-input="onDiagUrlInput_"
++          invalid="[[diagUrlInvalid_]]"
++          error-message="$i18n{roamuxProxyDiagReasonInvalidUrl}">
++      </cr-input>
++      <div class="actions">
++        <cr-button id="roamuxProxyDiagRun" class="action-button"
++            on-click="onDiagRunClick_" disabled="[[!diagUrlLooksValid_(diagUrl_)]]">
++          $i18n{roamuxProxyDiagRun}
++        </cr-button>
++        <cr-button id="roamuxProxyDiagStop" on-click="onDiagStopClick_"
++            disabled="[[!diagRunning_]]">
++          $i18n{roamuxProxyDiagStop}
++        </cr-button>
++      </div>
++      <div class="secondary" id="roamuxProxyDiagStale"
++          hidden$="[[!diagObsolete_]]">
++        $i18n{roamuxProxyDiagObsolete}
++      </div>
++      <div id="roamuxProxyDiagOutput" aria-live="polite"
++          hidden$="[[!diagHasOutput_(diagRunning_, diagLookup_, diagRequest_)]]">
++        <div>$i18n{roamuxProxyDiagLookupLabel}</div>
++        <div class="secondary" id="roamuxProxyDiagLookupText">
++          [[readoutText_(diagLookup_, diagRunning_)]]
++        </div>
++        <div>$i18n{roamuxProxyDiagRequestLabel}</div>
++        <div class="secondary" id="roamuxProxyDiagRequestText">
++          [[readoutText_(diagRequest_, diagRunning_)]]
++        </div>
++      </div>
++      <div class="secondary" id="roamuxProxyDiagFreshness"
++          hidden$="[[!diagFreshnessShown_]]">
++        $i18n{roamuxProxyDiagFreshUnknown}
++      </div>
 +    </div>
 +  </div>
-+</div>
++</cr-collapse>
 diff --git a/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts b/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts
 new file mode 100644
-index 0000000..809fd4e
+index 0000000..25c38cf
 --- /dev/null
 +++ b/chrome/browser/resources/settings/system_page/roamux_proxy_section.ts
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,584 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Roamux (roam-323). Roamux-authored source living in the upstream resources tree (patch 0076
 +// carries it), so it takes the Roamux license header rather than Chromium's.
@@ -243,8 +317,12 @@ index 0000000..809fd4e
 +
 +import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 +import 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
++import 'chrome://resources/cr_elements/cr_collapse/cr_collapse.js';
++import 'chrome://resources/cr_elements/cr_expand_button/cr_expand_button.js';
 +import 'chrome://resources/cr_elements/cr_input/cr_input.js';
++import 'chrome://resources/cr_elements/cr_link_row/cr_link_row.js';
 +import 'chrome://resources/cr_elements/cr_shared_style.css.js';
++import '/shared/settings/md_select.css.js';
 +import '../settings_shared.css.js';
 +
 +import type {CrCheckboxElement} from 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
@@ -255,6 +333,7 @@ index 0000000..809fd4e
 +import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
 +
 +import {getTemplate} from './roamux_proxy_section.html.js';
++import {SystemPageBrowserProxyImpl} from './system_page_browser_proxy.js';
 +
 +interface WebRtcState {
 +  enabled: boolean;
@@ -278,6 +357,7 @@ index 0000000..809fd4e
 +  overrideRulesOwner?: string;
 +  canEdit?: boolean;
 +  canReset?: boolean;
++  hasOurValue: boolean;
 +}
 +
 +interface ProxyForm {
@@ -381,12 +461,14 @@ index 0000000..809fd4e
 +      // The selector the user is looking at, which is not yet a stored value: manual and PAC wait
 +      // for Apply.
 +      mode_: {type: String, value: 'system'},
++      dirty_: {type: Boolean, value: false},
++      saved_: {type: Boolean, value: false},
++      advancedExpanded_: {type: Boolean, value: false},
 +      errorField_: {type: String, value: ''},
 +      errorReason_: {type: String, value: ''},
 +      // roam-324 diagnostics.
-+      diagUrl_: {type: String, value: ''},
++      diagUrl_: {type: String, value: 'https://example.com'},
 +      diagUrlInvalid_: {type: Boolean, value: false},
-+      diagCanRun_: {type: Boolean, value: false},
 +      diagRunning_: {type: Boolean, value: false},
 +      diagObsolete_: {type: Boolean, value: false},
 +      diagFreshnessShown_: {type: Boolean, value: false},
@@ -399,11 +481,13 @@ index 0000000..809fd4e
 +  declare private state_: ProxyState;
 +  declare private form_: ProxyForm;
 +  declare private mode_: string;
++  declare private dirty_: boolean;
++  declare private saved_: boolean;
++  declare private advancedExpanded_: boolean;
 +  declare private errorField_: string;
 +  declare private errorReason_: string;
 +  declare private diagUrl_: string;
 +  declare private diagUrlInvalid_: boolean;
-+  declare private diagCanRun_: boolean;
 +  declare private diagRunning_: boolean;
 +  declare private diagObsolete_: boolean;
 +  declare private diagFreshnessShown_: boolean;
@@ -454,9 +538,15 @@ index 0000000..809fd4e
 +  }
 +
 +  private onState_(state: ProxyState) {
++    // Only expand on first load. Pref updates respect the user's toggle.
++    if (!this.state_ && state.webRtc.enabled) {
++      this.advancedExpanded_ = true;
++    }
 +    this.webRtc_ = state.webRtc;
 +    this.state_ = state;
 +    this.mode_ = state.mode;
++    this.dirty_ = false;
++    this.saved_ = false;
 +    // Every control is populated from the browser's answer. Reopening the page — or an external
 +    // change — must not leave an empty field that Apply would then store, or silently drop a
 +    // bypass list the user never touched.
@@ -484,12 +574,34 @@ index 0000000..809fd4e
 +    this.$.roamuxProxyScheme.value = this.form_.scheme;
 +  }
 +
++  private isSystem_(mode: string): boolean {
++    return mode === 'system';
++  }
++
++  private onOpenSystemClick_() {
++    SystemPageBrowserProxyImpl.getInstance().showProxySettings();
++  }
++
 +  private isManual_(mode: string): boolean {
 +    return mode === 'manual';
 +  }
 +
 +  private isPac_(mode: string): boolean {
 +    return mode === 'pac';
++  }
++
++  private showAuthNote_(mode: string): boolean {
++    return this.isManual_(mode) || this.isPac_(mode);
++  }
++
++  private showActions_(mode: string, dirty: boolean, state: ProxyState): boolean {
++    // Regular profiles have permission to reset even with no user value.
++    return !this.isSystem_(mode) || dirty ||
++        !!(state?.canReset && state.hasOurValue);
++  }
++
++  private canApply_(state: ProxyState, dirty: boolean): boolean {
++    return !!state?.canEdit && dirty;
 +  }
 +
 +  private async onWebRtcChange_(event: CustomEvent<boolean>) {
@@ -585,13 +697,10 @@ index 0000000..809fd4e
 +
 +  /**
 +   * Reads the controls, never the model: `form_` exists only to POPULATE them from browser state,
-+   * and re-assigning it would push those stale values back over whatever the user has typed. That
-+   * is why the scheme selector has no change handler — its value is read here like every other
-+   * control.
++   * and re-assigning it would push those stale values back over whatever the user has typed.
 +   */
-+  private fieldsFromControls_(): {[key: string]: string|boolean} {
++  private fieldsFromControls_(): ProxyForm {
 +    return {
-+      mode: this.mode_,
 +      scheme: this.$.roamuxProxyScheme.value,
 +      host: this.$.roamuxProxyHost.value,
 +      port: this.$.roamuxProxyPort.value,
@@ -606,11 +715,32 @@ index 0000000..809fd4e
 +    this.errorReason_ = error && error.reason ? error.reason : '';
 +  }
 +
-+  private async submit_(fields: {[key: string]: string|boolean}) {
-+    const error = await sendWithPromise<ProxyError>('roamuxProxySet', fields);
++  private async submit_(fields?: ProxyForm) {
++    const error = await sendWithPromise<ProxyError>(
++        'roamuxProxySet', {mode: this.mode_, ...fields});
 +    this.setError_(error);
 +    if (!this.errorReason_) {
 +      this.onState_(await sendWithPromise<ProxyState>('roamuxProxyGetState'));
++      this.saved_ = !!fields;
++    }
++  }
++
++  private onEdit_() {
++    this.saved_ = false;
++    this.setError_(null);
++    // Only the active draft counts. System and Direct commit on selection.
++    const fields = this.fieldsFromControls_();
++    if (this.isManual_(this.mode_)) {
++      this.dirty_ = this.mode_ !== this.state_.mode ||
++          fields.scheme !== this.form_.scheme || fields.host !== this.form_.host ||
++          fields.port !== this.form_.port ||
++          fields.bypassList !== this.form_.bypassList;
++    } else if (this.isPac_(this.mode_)) {
++      this.dirty_ = this.mode_ !== this.state_.mode ||
++          fields.pacUrl !== this.form_.pacUrl ||
++          fields.pacMandatory !== this.form_.pacMandatory;
++    } else {
++      this.dirty_ = false;
 +    }
 +  }
 +
@@ -618,14 +748,16 @@ index 0000000..809fd4e
 +    // Switching to system or direct needs no other field, so it commits immediately; the editable
 +    // modes wait for Apply.
 +    this.mode_ = this.$.roamuxProxyMode.value;
-+    this.setError_(null);
++    this.onEdit_();
 +    if (this.mode_ === 'system' || this.mode_ === 'direct') {
-+      this.submit_({mode: this.mode_});
++      this.submit_();
 +    }
 +  }
 +
 +  private onApplyClick_() {
-+    this.submit_(this.fieldsFromControls_());
++    if (this.canApply_(this.state_, this.dirty_)) {
++      this.submit_(this.fieldsFromControls_());
++    }
 +  }
 +
 +  /**
@@ -664,11 +796,15 @@ index 0000000..809fd4e
 +    }
 +  }
 +
++  private diagHasOutput_(
++      running: boolean, lookup: Readout|null, request: Readout|null): boolean {
++    return running || !!(lookup && lookup.state !== 'idle') ||
++        !!(request && request.state !== 'idle');
++  }
 +
 +  private onDiagUrlInput_() {
 +    this.diagUrl_ = this.$.roamuxProxyDiagUrl.value;
 +    this.diagUrlInvalid_ = false;
-+    this.diagCanRun_ = this.diagUrlLooksValid_(this.diagUrl_);
 +    // Editing the destination makes a displayed OR IN-FLIGHT result obsolete, and
 +    // it stays obsolete: a late completion for an older run never un-marks it.
 +    if (this.diagLookup_ || this.diagRequest_ || this.diagRunning_) {
@@ -801,10 +937,10 @@ index 5a1fc7e..c035975 100644
    protected accessor isProxyDefault_: boolean = false;
    protected accessor isProxyEnforcedByMultipleSources_: boolean = false;
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 06752d8..5fe8cc1 100644
+index 06752d8..e7f282d 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -665,6 +665,195 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
+@@ -665,6 +665,196 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
    html_source->AddBoolean("roamuxTabStripPositionEnabled",
                            base::FeatureList::IsEnabled(
                                roamux::features::kTabStripPosition));
@@ -815,6 +951,10 @@ index 06752d8..5fe8cc1 100644
 +      "roamuxProxyConfigEnabled",
 +      base::FeatureList::IsEnabled(roamux::features::kRoamuxProxyConfig));
 +  html_source->AddString("roamuxProxySectionTitle", "Proxy for this profile");
++  html_source->AddString("roamuxProxyOpenSystem", "Open macOS proxy settings");
++  html_source->AddString("roamuxProxyAdvanced", "Advanced & diagnostics");
++  html_source->AddString("roamuxProxyScheme", "Protocol");
++  html_source->AddString("roamuxProxySaved", "Applied");
 +  html_source->AddString("roamuxProxyModeSystem", "Use this Mac's settings");
 +  html_source->AddString("roamuxProxyModeDirect", "No proxy");
 +  html_source->AddString("roamuxProxyModeManual", "One proxy endpoint");
@@ -842,10 +982,7 @@ index 06752d8..5fe8cc1 100644
 +      "to protect that hop.");
 +  html_source->AddString(
 +      "roamuxProxyAuthNote",
-+      "If the proxy asks for a password, this browser prompts you and can "
-+      "save it. Requests made without a window (background work and updates) "
-+      "can fail where browsing succeeds. Software updates always follow this "
-+      "Mac's proxy settings, not this one.");
++      "Background requests may fail if the proxy prompts for a password.");
 +  html_source->AddString("roamuxProxyWebRtc",
 +                         "Block WebRTC from bypassing the proxy over UDP");
 +  html_source->AddString(

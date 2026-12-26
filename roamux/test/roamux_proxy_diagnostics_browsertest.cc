@@ -897,6 +897,10 @@ std::string DiagScript(const std::string& body) {
       const text = id => $(id)?.textContent.trim() || '';
       const runButton = () => $('roamuxProxyDiagRun');
       if (!await waitUntil(runButton)) return 'no-diagnostics';
+      const panel = $('roamuxProxyAdvanced');
+      if (!panel.opened) $('roamuxProxyAdvancedToggle').click();
+      if (!await waitUntil(() => panel.opened)) return 'cannot-expand';
+      const output = $('roamuxProxyDiagOutput');
       const startRun = async value => {
         const input = $('roamuxProxyDiagUrl');
         input.value = value;
@@ -949,10 +953,16 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
   const int before = origin_requests();
   content::WebContents* web_contents = OpenSystemSettings();
   ASSERT_EQ("ok", RunInSection(web_contents, R"(
-      // Run must start disabled: the field is empty.
-      if (!$('roamuxProxyDiagRun').disabled) return 'run-enabled-with-empty-url';
-      if ($('roamuxProxyDiagUrl').value !== '') return 'url-prefilled';
+      const input = $('roamuxProxyDiagUrl');
+      if (input.value !== 'https://example.com') return 'wrong-default-url';
+      if (runButton().disabled) return 'default-run-disabled';
+      if (!output.hidden) return 'empty-readouts-shown';
       if (text('roamuxProxyDiagLookupText') !== '') return 'lookup-prefilled';
+      if (text('roamuxProxyDiagRequestText') !== '') return 'request-prefilled';
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+      await nextRender();
+      if (!runButton().disabled) return 'run-enabled-with-empty-url';
       return 'ok';
   )"));
   EXPECT_EQ(before, origin_requests())
@@ -966,8 +976,11 @@ IN_PROC_BROWSER_TEST_F(RoamuxProxyDiagnosticsDomTest,
   DiagnosticsRequestCounter probes;
   content::WebContents* web_contents = OpenSystemSettings();
   const std::string body = base::StringPrintf(R"(
+      if (!output.hidden) return 'readouts-visible-before-run';
       if (!await startRun('%s')) return 'run-still-disabled';
+      if (output.hidden) return 'readouts-hidden-during-run';
       if (!await waitUntil(settled)) return 'never-settled';
+      if (output.hidden) return 'readouts-hidden-after-run';
       if (text('roamuxProxyDiagLookupText').length === 0) return 'lookup-line-empty';
       if (text('roamuxProxyDiagRequestText').length === 0) return 'request-line-empty';
       return text('roamuxProxyDiagLookupText') + ' || ' +
